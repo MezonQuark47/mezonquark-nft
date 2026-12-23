@@ -1,10 +1,12 @@
-# Loop NFT
+# MezonQuark NFT
 
 NFTs for Loop wallet users on the Canton Network, built on the Canton token
 standard (CIP-0056, with CIP-0112 views). A collection is one instrument. Each
 NFT is a holding of exactly one unit. The ledger stores the address of its
 picture and the picture's SHA-256 hash, so a wallet can show the right image
 and prove it was not swapped.
+
+This is an independent project, not an official Loop product.
 
 ![Collections](docs/screens/explore.jpg)
 
@@ -31,8 +33,9 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the model, the flows and the status.
 ```
 daml/
   dars/              Splice token standard API packages (data dependencies)
-  loop-nft/          contracts: collections, minting, NFT holdings, transfers
-  loop-nft-test/     Daml Script tests
+  mezonquark-nft/    contracts: collections, minting, NFT holdings, transfers
+  mezonquark-nft-test/
+                     Daml Script tests
 registry/            the API: CIP-0056 registry endpoints, collection directory
                      and listings, media storage, and a LocalNet dev wallet
 app/                 launchpad and gallery (Vite, React)

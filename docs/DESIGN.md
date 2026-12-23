@@ -1,4 +1,4 @@
-# Loop NFT: design
+# MezonQuark NFT: design
 
 ## Goal
 
@@ -67,12 +67,12 @@ can draw it without calling our API:
 | `<prefix>metadata-sha256` | SHA-256 of that JSON (present exactly when the URI is) |
 | `<prefix>creator` | party that minted it |
 
-`<prefix>` is currently `loop-nft.example/`. CIP-0056 asks for a DNS subdomain
-owned by whoever defines the keys. `.example` is reserved, which marks the
-value as a placeholder until the owning domain is chosen. It lives in one
-constant (`LoopNft.Meta.metaPrefix`).
+`<prefix>` is `nft.mezonquark.dev/`. CIP-0056 asks for a DNS subdomain owned by
+whoever defines the keys, and mezonquark.dev is the author's domain. Wallets
+find the picture by these keys, so the prefix stays the same in every version.
+It lives in one constant (`MezonQuarkNft.Meta.metaPrefix`).
 
-## Contracts (`daml/loop-nft`)
+## Contracts (`daml/mezonquark-nft`)
 
 | Template | Signatories | Choices |
 |---|---|---|
@@ -139,9 +139,13 @@ constant (`LoopNft.Meta.metaPrefix`).
 
 ## Trust and privacy
 
-- The admin co-signs every NFT, so nobody can create pieces of a collection
-  outside `Collection_Mint`. The admin has no choice that moves, changes or
-  burns a user's NFT.
+- The admin co-signs every NFT, so nobody else can create pieces of a
+  collection outside `Collection_Mint`. The admin itself can: an NFT it owns
+  needs no other signature. It could add pieces to any collection without the
+  creator, past the supply cap or after minting closed, and send them on.
+  Collectors trust the admin not to do that, as they trust the admin of any
+  CIP-0056 instrument with its supply.
+- The admin has no choice that moves, changes or burns a user's NFT.
 - A piece's media and metadata cannot change after mint.
 - Only the owner and the admin see an NFT. The receiver of an offer also sees
   the offer. Tests check that an outsider sees nothing.
@@ -246,4 +250,3 @@ Next:
   Does Loop's Requests page fetch the accept context from our registry URL?
   This can be checked on DevNet once the DAR is vetted.
 - Where the admin party is hosted on DevNet.
-- The domain to use for the metadata key prefix.
