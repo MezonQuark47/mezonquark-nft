@@ -7,7 +7,7 @@ import { Ed25519Signer } from './signer.ts'
 import { checkOnboarding, checkPrepared } from './verify.ts'
 
 /** The ledger user the end-to-end run reads and submits with. */
-export const E2E_USER = 'loop-nft-e2e'
+export const E2E_USER = 'mezonquark-nft-e2e'
 
 export interface Actor {
   name: string

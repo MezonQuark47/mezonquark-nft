@@ -99,7 +99,7 @@ describe('IPFS CIDs', () => {
 describe('media store', () => {
   let dir = ''
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'loop-nft-media-'))
+    dir = await mkdtemp(join(tmpdir(), 'mezonquark-nft-media-'))
   })
   after(() => rm(dir, { recursive: true, force: true }))
 
@@ -129,7 +129,7 @@ describe('media store', () => {
   })
 
   it('stops when the store is full but still serves files it has', async () => {
-    const small = await mkdtemp(join(tmpdir(), 'loop-nft-full-'))
+    const small = await mkdtemp(join(tmpdir(), 'mezonquark-nft-full-'))
     try {
       const store = new MediaStore(small, { maxStoreBytes: PNG.length + 5 })
       const a = await store.put(PNG)
@@ -146,7 +146,7 @@ describe('media over HTTP', () => {
   let server: Server
   let base = ''
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'loop-nft-http-'))
+    dir = await mkdtemp(join(tmpdir(), 'mezonquark-nft-http-'))
     server = await serve(mediaRoutes(new MediaStore(dir, { maxFileBytes: 1024 * 1024 })), 0)
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })

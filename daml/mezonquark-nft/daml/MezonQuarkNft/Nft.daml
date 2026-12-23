@@ -3,7 +3,7 @@
 -- A collection is one instrument (admin = registry admin, id = collection id),
 -- so wallets list it as one asset and count the owner's pieces. Each piece
 -- keeps its own token id and media in its holding metadata.
-module LoopNft.Nft
+module MezonQuarkNft.Nft
   ( NftData (..)
   , NftLock (..)
   , Nft (..)
@@ -19,7 +19,7 @@ import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.HoldingV2 qualified as V2
 
-import LoopNft.Meta
+import MezonQuarkNft.Meta
 
 -- | Everything that identifies one NFT. It never changes after mint.
 data NftData = NftData
@@ -63,7 +63,8 @@ data NftLock = NftLock
 template Nft
   with
     admin : Party
-      -- ^ Registry admin, co-signs every NFT so supply cannot be forged.
+      -- ^ Registry admin. Co-signs every NFT, so nobody else can add pieces to
+      -- a collection outside its mint.
     owner : Party
     nft : NftData
     lock : Optional NftLock

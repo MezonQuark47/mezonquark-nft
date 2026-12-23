@@ -11,7 +11,7 @@ import { LOCALNET, authFrom, type LocalnetState } from '../registry/src/config.t
 import { JsonLedger } from '../registry/src/ledger.ts'
 import { T } from '../registry/src/templates.ts'
 
-const DAR = new URL('../daml/loop-nft/.daml/dist/loop-nft-0.1.0.dar', import.meta.url)
+const DAR = new URL('../daml/mezonquark-nft/.daml/dist/mezonquark-nft-0.1.0.dar', import.meta.url)
 
 export const log = (...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...args)
 
@@ -40,7 +40,7 @@ export async function setupLocalnet(adminHint = LOCALNET.adminHint, opts: { reco
   try {
     dar = await readFile(DAR)
   } catch {
-    throw new Error('daml/loop-nft is not built yet: run "dpm build --all" in daml/ first')
+    throw new Error('daml/mezonquark-nft is not built yet: run "dpm build --all" in daml/ first')
   }
   // NFT owners may live on any participant, and every participant hosting a
   // stakeholder must have the package.
@@ -49,7 +49,7 @@ export async function setupLocalnet(adminHint = LOCALNET.adminHint, opts: { reco
     await retry(`ledger at ${url}`, () => ledger.ledgerEnd())
     await retry(`upload to ${url}`, () => ledger.uploadDar(dar))
   }
-  log('package loop-nft uploaded to all three participants')
+  log('package mezonquark-nft uploaded to all three participants')
 
   const known = await provider.listParties()
   const admin = known.find((p) => p.startsWith(`${adminHint}::`)) ?? (await provider.allocateParty(adminHint))

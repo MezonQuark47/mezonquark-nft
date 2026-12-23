@@ -1,9 +1,9 @@
 {
-  "name": "loop-nft-registry",
+  "name": "mezonquark-nft-registry",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "CIP-0056 registry API for Loop NFT collections",
+  "description": "CIP-0056 registry API for MezonQuark NFT collections",
   "engines": {
     "node": ">=22.18"
   },

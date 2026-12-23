@@ -1,4 +1,4 @@
-module Test.LoopNft where
+module Test.MezonQuarkNft where
 
 import Daml.Script
 import DA.Action (unless)
@@ -16,10 +16,10 @@ import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.HoldingV2 qualified as V2
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 
-import LoopNft.Meta
-import LoopNft.Nft
-import LoopNft.Collection
-import LoopNft.Transfer
+import MezonQuarkNft.Meta
+import MezonQuarkNft.Nft
+import MezonQuarkNft.Collection
+import MezonQuarkNft.Transfer
 
 -- Fixtures
 -----------

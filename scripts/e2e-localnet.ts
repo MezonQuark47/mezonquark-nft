@@ -58,15 +58,15 @@ async function main() {
     if (mode === 'local' || mode === 'all') {
       log('--- local parties (signed for by their node)')
       const userNode = new JsonLedger(LOCALNET.userUrl, LOCALNET.adminUser, auth)
-      const alice = await localActor('Alice', 'loop-nft-alice', userNode)
-      const bob = await localActor('Bob', 'loop-nft-bob', userNode)
+      const alice = await localActor('Alice', 'mezonquark-nft-alice', userNode)
+      const bob = await localActor('Bob', 'mezonquark-nft-bob', userNode)
       await runScenario(env, alice, bob)
     }
     if (mode === 'external' || mode === 'all') {
       log('--- external parties (own keys, like wallet users; Bob on a third node)')
       const showSigned = (name: string, summary: string[]) => log(`     ${name} checked the hash and signed: ${summary.join('; ')}`)
-      const alice = await externalActor('Alice', 'loop-nft-ext-alice', new InteractiveLedger(LOCALNET.userUrl, LOCALNET.adminUser, auth), showSigned)
-      const bob = await externalActor('Bob', 'loop-nft-ext-bob', new InteractiveLedger(LOCALNET.svUrl, LOCALNET.adminUser, auth), showSigned)
+      const alice = await externalActor('Alice', 'mezonquark-nft-ext-alice', new InteractiveLedger(LOCALNET.userUrl, LOCALNET.adminUser, auth), showSigned)
+      const bob = await externalActor('Bob', 'mezonquark-nft-ext-bob', new InteractiveLedger(LOCALNET.svUrl, LOCALNET.adminUser, auth), showSigned)
       log(`external parties ${alice.party.slice(0, 40)}... and ${bob.party.slice(0, 40)}...`)
       await runScenario(env, alice, bob)
     }

@@ -35,9 +35,9 @@ export const LOCALNET = {
   svUrl: 'http://localhost:4975',
   adminUser: 'ledger-api-user',
   audience: 'https://canton.network.global',
-  registryUser: 'loop-nft-registry',
-  adminHint: 'loop-nft-registry-admin',
-  e2eAdminHint: 'loop-nft-e2e-admin',
+  registryUser: 'mezonquark-nft-registry',
+  adminHint: 'mezonquark-nft-admin',
+  e2eAdminHint: 'mezonquark-nft-e2e-admin',
   stateFile: new URL('../../localnet.json', import.meta.url),
 }
 

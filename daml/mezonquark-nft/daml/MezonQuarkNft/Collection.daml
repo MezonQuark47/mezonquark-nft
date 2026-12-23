@@ -3,7 +3,7 @@
 -- Creators work on their own: the directory hands out collection ids and the
 -- collection mints, both signed by the creator alone through choices on
 -- contracts the registry admin already signed. The admin's node only confirms.
-module LoopNft.Collection
+module MezonQuarkNft.Collection
   ( CollectionInfo (..)
   , MintItem (..)
   , Collection (..)
@@ -20,8 +20,8 @@ module LoopNft.Collection
 
 import DA.Foldable (forA_)
 
-import LoopNft.Meta
-import LoopNft.Nft
+import MezonQuarkNft.Meta
+import MezonQuarkNft.Nft
 
 -- | What a creator says about the collection. Wallets and the registry API
 -- show it; nothing here changes after creation.

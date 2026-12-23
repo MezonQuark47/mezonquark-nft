@@ -2,11 +2,11 @@
 // Int64 fields arrive as strings; Optional as the value or null.
 
 export const T = {
-  Nft: '#loop-nft:LoopNft.Nft:Nft',
-  Collection: '#loop-nft:LoopNft.Collection:Collection',
-  Directory: '#loop-nft:LoopNft.Collection:NftDirectory',
-  Registry: '#loop-nft:LoopNft.Transfer:NftRegistry',
-  Offer: '#loop-nft:LoopNft.Transfer:NftTransferOffer',
+  Nft: '#mezonquark-nft:MezonQuarkNft.Nft:Nft',
+  Collection: '#mezonquark-nft:MezonQuarkNft.Collection:Collection',
+  Directory: '#mezonquark-nft:MezonQuarkNft.Collection:NftDirectory',
+  Registry: '#mezonquark-nft:MezonQuarkNft.Transfer:NftRegistry',
+  Offer: '#mezonquark-nft:MezonQuarkNft.Transfer:NftTransferOffer',
 } as const
 
 export const I = {
@@ -16,8 +16,8 @@ export const I = {
   TransferInstructionV1: '#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction',
 } as const
 
-/** Must match LoopNft.Meta.metaPrefix. */
-export const META_PREFIX = 'loop-nft.example/'
+/** Must match MezonQuarkNft.Meta.metaPrefix. */
+export const META_PREFIX = 'nft.mezonquark.dev/'
 
 export const META_KEYS = {
   tokenId: `${META_PREFIX}token-id`,

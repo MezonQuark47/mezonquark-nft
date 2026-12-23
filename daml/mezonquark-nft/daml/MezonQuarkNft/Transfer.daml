@@ -7,7 +7,7 @@
 --
 -- An NFT is never split or merged. A transfer of n moves the first n input
 -- holdings, whole; any further inputs stay untouched and come back as change.
-module LoopNft.Transfer
+module MezonQuarkNft.Transfer
   ( NftRegistry (..)
   , NftTransferOffer (..)
   ) where
@@ -18,7 +18,7 @@ import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 
-import LoopNft.Nft
+import MezonQuarkNft.Nft
 
 -- | The registry's transfer factory. One per admin; wallets get it, with its
 -- disclosure, from the registry's off-ledger API.

@@ -1,9 +1,9 @@
--- | Metadata keys and input checks shared by the Loop NFT templates.
+-- | Metadata keys and input checks shared by the MezonQuark NFT templates.
 --
 -- Wallets read an NFT's media from the CIP-0056 holding metadata, so the keys
 -- below are the public contract between this package and any wallet that wants
 -- to show pictures.
-module LoopNft.Meta
+module MezonQuarkNft.Meta
   ( metaPrefix
   , tokenIdKey
   , nameKey
@@ -28,11 +28,11 @@ import DA.Text qualified as T
 
 -- | Prefix of every metadata key this package writes.
 --
--- CIP-0056 asks for a DNS subdomain owned by whoever defines the keys. The
--- ".example" TLD is reserved (RFC 2606), which marks this value as a
--- placeholder until the owning domain is decided.
+-- CIP-0056 asks for a DNS subdomain owned by whoever defines the keys, here
+-- the owner of mezonquark.dev. Wallets find the picture by these keys, so the
+-- prefix must stay the same in every version.
 metaPrefix : Text
-metaPrefix = "loop-nft.example/"
+metaPrefix = "nft.mezonquark.dev/"
 
 tokenIdKey, nameKey, mediaUriKey, mediaSha256Key, metadataUriKey, metadataSha256Key, creatorKey : Text
 tokenIdKey = metaPrefix <> "token-id"

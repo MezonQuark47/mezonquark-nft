@@ -2,7 +2,7 @@
 // a transaction is not trusted, so every hash is recomputed from the raw
 // bytes with Digital Asset's own libraries and must equal the node's.
 //
-// The summary is what a clear-signing wallet could show for a Loop NFT
+// The summary is what a clear-signing wallet could show for a MezonQuark NFT
 // transaction: which choice runs on which contract, and what it creates and
 // archives.
 

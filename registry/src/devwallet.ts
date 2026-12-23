@@ -12,7 +12,7 @@ import { readJson, type Route } from './http.ts'
 import type { DamlCommand, DisclosedContract, JsonLedger } from './ledger.ts'
 import { HttpError } from './service.ts'
 
-export const DEV_WALLET_USER = 'loop-nft-dev'
+export const DEV_WALLET_USER = 'mezonquark-nft-dev'
 
 const IDENTIFIER = /^#[a-z0-9-]{1,64}:[A-Za-z0-9_.]{1,128}:[A-Za-z0-9_]{1,128}$/
 const MAX_COMMANDS = 10
@@ -39,7 +39,7 @@ export class DevWallets {
   async ready(): Promise<void> {
     const known = await this.admin.listParties()
     for (const name of this.names) {
-      const hint = `loop-nft-dev-${name}`
+      const hint = `nft-dev-${name}`
       this.parties.set(name, known.find((p) => p.startsWith(`${hint}::`)) ?? (await this.admin.allocateParty(hint)))
     }
     await this.admin.ensureUser(DEV_WALLET_USER, [...this.parties.values()])

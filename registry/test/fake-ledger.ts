@@ -4,17 +4,17 @@ import { sameTemplate, type Contract } from '../src/ledger.ts'
 import type { RegistryLedger } from '../src/service.ts'
 import type { CollectionPayload, NftData, NftPayload } from '../src/templates.ts'
 
-export const ADMIN = 'loop-nft-admin::1220aa'
+export const ADMIN = 'mezonquark-nft-admin::1220aa'
 export const ALICE = 'alice::1220bb'
 export const BOB = 'bob::1220cc'
 
 // Response template ids carry a package id instead of the package name.
 export const ID = {
-  Nft: 'pkg1:LoopNft.Nft:Nft',
-  Collection: 'pkg1:LoopNft.Collection:Collection',
-  Directory: 'pkg1:LoopNft.Collection:NftDirectory',
-  Registry: 'pkg1:LoopNft.Transfer:NftRegistry',
-  Offer: 'pkg1:LoopNft.Transfer:NftTransferOffer',
+  Nft: 'pkg1:MezonQuarkNft.Nft:Nft',
+  Collection: 'pkg1:MezonQuarkNft.Collection:Collection',
+  Directory: 'pkg1:MezonQuarkNft.Collection:NftDirectory',
+  Registry: 'pkg1:MezonQuarkNft.Transfer:NftRegistry',
+  Offer: 'pkg1:MezonQuarkNft.Transfer:NftTransferOffer',
 }
 
 export const hash = (c: string) => c.repeat(64)

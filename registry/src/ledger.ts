@@ -45,7 +45,7 @@ export const sameTemplate = (a: string, b: string) => a.split(':').slice(-2).joi
 
 let commandCounter = 0
 export const newCommandId = () =>
-  `loopnft-${Date.now().toString(36)}-${(commandCounter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  `mezonquark-nft-${Date.now().toString(36)}-${(commandCounter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
 export class LedgerError extends Error {
   readonly status: number

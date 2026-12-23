@@ -21,7 +21,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location (Join-Path $root 'daml')
 try {
     Invoke-Tool 'dpm build' { dpm build --all }
-    Push-Location 'loop-nft-test'
+    Push-Location 'mezonquark-nft-test'
     try { Invoke-Tool 'dpm test' { dpm test } } finally { Pop-Location }
 } finally {
     Pop-Location

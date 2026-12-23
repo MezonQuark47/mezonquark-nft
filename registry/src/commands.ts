@@ -1,6 +1,6 @@
-// The Daml commands of every Loop NFT action, as the JSON Ledger API and the
-// Loop SDK take them. Shared by the web app and the end-to-end run, so the app
-// sends exactly what the end-to-end run proves on a ledger.
+// The Daml commands of every MezonQuark NFT action, as the JSON Ledger API and
+// the Loop SDK take them. Shared by the web app and the end-to-end run, so the
+// app sends exactly what the end-to-end run proves on a ledger.
 
 import type { DamlCommand, DisclosedContract } from './ledger.ts'
 import { I, T } from './templates.ts'
