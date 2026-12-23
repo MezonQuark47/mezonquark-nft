@@ -65,7 +65,7 @@ interface WalletState {
 }
 
 const WalletContext = createContext<WalletState | undefined>(undefined)
-const STORAGE_KEY = 'loop-nft.wallet'
+const STORAGE_KEY = 'mezonquark-nft.wallet'
 
 const remembered = () => {
   try {

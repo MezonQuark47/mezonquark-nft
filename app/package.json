@@ -1,9 +1,9 @@
 {
-  "name": "loop-nft-app",
+  "name": "mezonquark-nft-app",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Launchpad and gallery for Loop NFT collections",
+  "description": "Launchpad and gallery for MezonQuark NFT collections",
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit -p .",

@@ -40,8 +40,10 @@ function Rail({ route }: { route: Route }) {
     <nav className="rail" aria-label="Main">
       <a className="brand" href={href({ page: 'explore' })}>
         <Mark />
-        <span className="brand-name">Loop NFT</span>
-        <span className="brand-tag">prototype</span>
+        <span className="brand-text">
+          <span className="brand-name">MezonQuark NFT</span>
+          <span className="brand-tag">prototype</span>
+        </span>
       </a>
       <ol className="nav">
         {NAV.map((n, i) => (

@@ -1,7 +1,7 @@
-// Network check: can a Loop wallet use the Loop NFT package on this network?
+// Network check: can a Loop wallet use the MezonQuark NFT package on this network?
 //
 // Read-only. It asks the user's own Loop node, through the Loop SDK, whether
-// the loop-nft package is there and vetted together with the registry's
+// the mezonquark-nft package is there and vetted together with the registry's
 // node. No transaction, no fee; the user only approves the connection.
 
 import { useState } from 'react'
@@ -22,9 +22,9 @@ interface Probe {
 const PROBES: Probe[] = [
   { key: 'session', label: 'Loop session', why: 'The wallet is connected and names its party.' },
   { key: 'holdings', label: 'Standard holdings (control)', why: 'Reading CIP-0056 holdings through Loop works at all.' },
-  { key: 'package', label: 'loop-nft on the Loop node', why: 'GET /v2/packages/{id}/status on the Loop node.' },
-  { key: 'vetting', label: 'Vetted by both nodes', why: 'Preferred packages for loop-nft with the Loop party and the registry admin.' },
-  { key: 'template', label: 'Query by NFT template', why: 'The Loop SDK can read loop-nft holdings.' },
+  { key: 'package', label: 'mezonquark-nft on the Loop node', why: 'GET /v2/packages/{id}/status on the Loop node.' },
+  { key: 'vetting', label: 'Vetted by both nodes', why: 'Preferred packages for mezonquark-nft with the Loop party and the registry admin.' },
+  { key: 'template', label: 'Query by NFT template', why: 'The Loop SDK can read mezonquark-nft holdings.' },
 ]
 
 const show = (v: unknown) => {
@@ -97,18 +97,19 @@ export function Check() {
       return 'PACKAGE_STATUS_REGISTERED'
     })
     await step('vetting', async () => {
+      if (!DEVNET.registry) throw new Error('no registry runs this package yet')
       const r = await cip.request({
         method: 'ledgerApi',
         params: {
           requestMethod: 'post',
           resource: '/v2/interactive-submission/preferred-packages',
-          body: { packageVettingRequirements: [{ parties: [wallet.party, DEVNET.admin], packageName: DEVNET.packageName }], synchronizerId: DEVNET.synchronizerId },
+          body: { packageVettingRequirements: [{ parties: [wallet.party, DEVNET.registry.admin], packageName: DEVNET.packageName }], synchronizerId: DEVNET.synchronizerId },
         },
       })
       return show(r)
     })
     await step('template', async () => {
-      const rows = await wallet.activeContracts({ templateId: `#${DEVNET.packageName}:LoopNft.Nft:Nft` })
+      const rows = await wallet.activeContracts({ templateId: `#${DEVNET.packageName}:MezonQuarkNft.Nft:Nft` })
       return `${rows.length} NFT(s); the template is known`
     })
     setRunning(false)
@@ -122,7 +123,7 @@ export function Check() {
           Loop <em>readiness</em>
         </h1>
         <p className="lede">
-          Asks your own Loop node whether the loop-nft package is installed and vetted together with the registry's node. Read-only: no transaction and no fee. You only approve the connection in Loop.
+          Asks your own Loop node whether the mezonquark-nft package is installed and vetted together with the registry's node. Read-only: no transaction and no fee. You only approve the connection in Loop.
         </p>
       </header>
 
@@ -135,11 +136,11 @@ export function Check() {
         </div>
         <div>
           <dt>Registry admin</dt>
-          <dd className="mono">{shortParty(DEVNET.admin)}</dd>
+          <dd className="mono">{DEVNET.registry ? shortParty(DEVNET.registry.admin) : 'not set up yet'}</dd>
         </div>
         <div>
           <dt>Registry node</dt>
-          <dd>{DEVNET.validator}</dd>
+          <dd>{DEVNET.registry?.validator ?? 'not set up yet'}</dd>
         </div>
         <div>
           <dt>Your wallet</dt>

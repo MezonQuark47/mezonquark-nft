@@ -7,14 +7,14 @@ import { api } from './api.ts'
 import { DEVNET, NETWORK } from './networks.ts'
 import { isTemplate, type Wallet } from './wallet.tsx'
 
-let adminPromise: Promise<string> | undefined
+let adminPromise: Promise<string | undefined> | undefined
 
 /** The registry's admin party; its instruments are the ones this app shows. */
 export function useRegistryAdmin(): string | undefined {
   const [admin, setAdmin] = useState<string>()
   useEffect(() => {
-    // On DevNet the registry was deployed through Seaport; its admin is known.
-    adminPromise ??= NETWORK === 'devnet' ? Promise.resolve(DEVNET.admin) : api.info().then((i) => i.adminId)
+    // On DevNet the registry is deployed by hand; its admin is in networks.ts.
+    adminPromise ??= NETWORK === 'devnet' ? Promise.resolve(DEVNET.registry?.admin) : api.info().then((i) => i.adminId)
     adminPromise.then(setAdmin, () => {
       adminPromise = undefined
     })

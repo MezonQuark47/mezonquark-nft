@@ -1,4 +1,4 @@
-/* Loop NFT: a dark gallery where every picture proves itself.
+/* MezonQuark NFT: a dark gallery where every picture proves itself.
    Ink-dark ground with a green cast, hairline frames, museum labels in mono,
    collection names set in a serif, one restrained mint accent. */
 
@@ -119,7 +119,7 @@ code,
 
 .brand {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 4px 8px 22px;
   color: var(--text);
@@ -130,6 +130,12 @@ code,
   flex: none;
 }
 
+.brand-text {
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+}
+
 .brand-name {
   font-family: var(--display);
   font-size: 25px;
@@ -138,7 +144,6 @@ code,
 }
 
 .brand-tag {
-  margin-left: auto;
   font-family: var(--mono);
   font-size: 9.5px;
   text-transform: uppercase;

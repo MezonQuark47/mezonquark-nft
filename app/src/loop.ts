@@ -20,7 +20,7 @@ export function startLoop(network: 'devnet' | 'testnet' | 'mainnet') {
   if (started) return
   started = true
   loop.init({
-    appName: 'Loop NFT',
+    appName: 'MezonQuark NFT',
     network,
     onAccept: (provider) => {
       current = provider
