@@ -10,8 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { LOCALNET, authFrom, type LocalnetState } from '../registry/src/config.ts'
 import { JsonLedger } from '../registry/src/ledger.ts'
 import { T } from '../registry/src/templates.ts'
-
-const DAR = new URL('../daml/mezonquark-nft/.daml/dist/mezonquark-nft-0.1.0.dar', import.meta.url)
+import { DAR } from './check-release.ts'
 
 export const log = (...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...args)
 
@@ -62,7 +61,7 @@ export async function setupLocalnet(adminHint = LOCALNET.adminHint, opts: { reco
     log('created NftRegistry')
   }
   if (!(await registry.query(admin, [T.Directory])).length) {
-    await registry.submit([admin], [{ CreateCommand: { templateId: T.Directory, createArguments: { admin, nextNumber: '1', creationOpen: true } } }])
+    await registry.submit([admin], [{ CreateCommand: { templateId: T.Directory, createArguments: { admin, nextNumber: '1', creationOpen: true, step: null } } }])
     log('created NftDirectory')
   }
 

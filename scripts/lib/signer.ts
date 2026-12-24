@@ -1,19 +1,9 @@
 // An external party's signing key, kept by the caller the way a wallet keeps
 // it: an Ed25519 key that never goes to the node.
 
-import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import type { PartySignature, SigningPublicKey } from '../../registry/src/ledger.ts'
-
-// Canton's key fingerprint: SHA-256 over (hash purpose 12, big-endian) and the
-// raw key bytes, as a multihash (0x12 0x20), in hex. It becomes the namespace
-// of the party, the part after '::'.
-const FINGERPRINT_PURPOSE = 12
-
-export function fingerprintOf(rawPublicKey: Uint8Array): string {
-  const purpose = Buffer.alloc(4)
-  purpose.writeInt32BE(FINGERPRINT_PURPOSE)
-  return `1220${createHash('sha256').update(purpose).update(rawPublicKey).digest('hex')}`
-}
+import { fingerprintOf } from '../../registry/src/sessions.ts'
 
 export class Ed25519Signer {
   /** DER SubjectPublicKeyInfo (RFC 8410): 12 header bytes and the 32 key bytes. */
@@ -41,6 +31,11 @@ export class Ed25519Signer {
       keyData: this.spki.toString('base64'),
       keySpec: 'SIGNING_KEY_SPEC_EC_CURVE25519',
     }
+  }
+
+  /** Signs a text the way the Loop SDK does: its UTF-8 bytes, answered in hex. */
+  signText(text: string): string {
+    return sign(null, Buffer.from(text, 'utf8'), this.privateKey).toString('hex')
   }
 
   sign(message: Uint8Array): PartySignature {

@@ -16,6 +16,8 @@ export interface Actor {
   /** Reads as this party on the node that hosts it. */
   ledger: JsonLedger
   submit(commands: DamlCommand[], disclosed?: DisclosedContract[]): Promise<Transaction>
+  /** Signs a text with the party's own key, as a wallet does; a local party has none. */
+  key?: { signText(text: string): string; publicKey: string }
 }
 
 /** A party its node signs for (hosted with submission rights). */
@@ -54,5 +56,5 @@ export async function externalActor(
     onSign(name, summary)
     return ledger.executeAndWaitForTransaction(prepared, party, key.sign(hash))
   }
-  return { name, party, kind: 'external', ledger, submit }
+  return { name, party, kind: 'external', ledger, submit, key: { signText: (text) => key.signText(text), publicKey: key.rawPublicKey.toString('hex') } }
 }
