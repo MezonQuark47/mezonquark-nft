@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { transfer, transferArguments } from '../../../registry/src/commands.ts'
+import { burn, transfer, transferArguments } from '../../../registry/src/commands.ts'
 import { api } from '../api.ts'
-import { myPieces, useRegistryAdmin, type MyPiece } from '../data.ts'
+import { myPieces, useMintCheck, useRegistryAdmin, type MyPiece } from '../data.ts'
 import { plateNo, shortHash, shortParty, shortUri } from '../format.ts'
 import { href } from '../router.ts'
-import { Drawer, Empty, HashBars, Plate, Spinner, VerifiedMedia, useLoad, useToast } from '../ui.tsx'
+import { ConfirmButton, Drawer, Empty, HashBars, Plate, Spinner, VerifiedMedia, useLoad, useToast } from '../ui.tsx'
 import { verifiedJson } from '../verify.ts'
 import { useWallet } from '../wallet.tsx'
 import { ConnectPrompt } from './Connect.tsx'
@@ -97,12 +97,42 @@ function SendForm({ piece, onSent }: { piece: MyPiece; onSent: () => void }) {
   )
 }
 
+function BurnPiece({ piece, onBurned }: { piece: MyPiece; onBurned: () => void }) {
+  const { wallet } = useWallet()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+
+  async function run() {
+    if (!wallet) return
+    setBusy(true)
+    try {
+      await wallet.submit([burn(piece.contractId)])
+      toast('ok', `${piece.name} is burned`)
+      onBurned()
+    } catch (err) {
+      toast('err', err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="burn">
+      <ConfirmButton label="Burn this piece" question="It will be gone for good." busy={busy} onConfirm={() => void run()} />
+    </div>
+  )
+}
+
 export function Mine() {
   const { wallet, version, bump } = useWallet()
   const admin = useRegistryAdmin()
   const pieces = useLoad(() => (wallet && admin ? myPieces(wallet, admin) : Promise.resolve([] as MyPiece[])), [wallet?.party, admin, version])
-  const names = useLoad(() => api.collections().then((cs) => new Map(cs.map((c) => [c.id, c.name]))), [version])
+  const { collections, doubtAbout } = useMintCheck(pieces.data)
   const [open, setOpen] = useState<MyPiece>()
+  const done = () => {
+    setOpen(undefined)
+    bump()
+  }
 
   if (!wallet) return <div className="page"><ConnectPrompt why="Your NFTs live in your wallet; the gallery reads them from there." /></div>
 
@@ -131,7 +161,7 @@ export function Mine() {
         <section key={cid} className="group">
           <header className="section-head">
             <h2>
-              <a href={href({ page: 'collection', id: cid })}>{names.data?.get(cid) ?? cid}</a>
+              <a href={href({ page: 'collection', id: cid })}>{collections?.get(cid)?.name ?? cid}</a>
             </h2>
             <span className="rule" />
             <span className="section-note">
@@ -146,7 +176,7 @@ export function Mine() {
                 name={p.name}
                 mediaUri={p.mediaUri}
                 mediaSha256={p.mediaSha256}
-                tag={p.locked ? 'offered' : undefined}
+                tag={doubtAbout(p) ? 'not from its mint?' : p.locked ? 'offered' : undefined}
                 onOpen={() => setOpen(p)}
                 delay={40 + Math.min(i, 16) * 40}
               />
@@ -161,11 +191,16 @@ export function Mine() {
             <div className="detail-media">
               <VerifiedMedia uri={open.mediaUri} sha256={open.mediaSha256} alt={open.name} />
             </div>
+            {doubtAbout(open) && (
+              <p className="warning">
+                Careful: {plateNo(open.tokenId)} {doubtAbout(open)}.
+              </p>
+            )}
             <Attributes piece={open} />
             <dl className="facts">
               <div>
                 <dt>Collection</dt>
-                <dd>{names.data?.get(open.collectionId) ?? open.collectionId}</dd>
+                <dd>{collections?.get(open.collectionId)?.name ?? open.collectionId}</dd>
               </div>
               <div>
                 <dt>Media</dt>
@@ -185,13 +220,8 @@ export function Mine() {
                 </div>
               )}
             </dl>
-            <SendForm
-              piece={open}
-              onSent={() => {
-                setOpen(undefined)
-                bump()
-              }}
-            />
+            <SendForm piece={open} onSent={done} />
+            {!open.locked && <BurnPiece key={open.contractId} piece={open} onBurned={done} />}
           </div>
         )}
       </Drawer>

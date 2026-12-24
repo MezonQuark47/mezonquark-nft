@@ -1,11 +1,16 @@
+import { useState } from 'react'
+import { closeMinting } from '../../../registry/src/commands.ts'
 import { api } from '../api.ts'
 import { shortHash, shortParty, shortUri } from '../format.ts'
 import { href } from '../router.ts'
-import { CopyText, Empty, HashBars, Plate, Spinner, VerifiedMedia, useLoad } from '../ui.tsx'
+import { ConfirmButton, CopyText, Empty, HashBars, Plate, Spinner, VerifiedMedia, useLoad, useToast } from '../ui.tsx'
 import { useWallet } from '../wallet.tsx'
 
 export function CollectionPage({ id }: { id: string }) {
-  const { wallet, version } = useWallet()
+  const { wallet, version, bump } = useWallet()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [closed, setClosed] = useState(false)
   const col = useLoad(() => api.collection(id), [id, version])
   const pieces = useLoad(() => api.pieces(id), [id, version])
   const c = col.data
@@ -14,6 +19,23 @@ export function CollectionPage({ id }: { id: string }) {
   if (!c) return <div className="page"><Spinner label="reading the collection" /></div>
 
   const mine = wallet?.party === c.creator
+  const mintingOpen = c.mintingOpen && !closed
+
+  async function close(contractId: string) {
+    if (!wallet) return
+    setBusy(true)
+    try {
+      await wallet.submit([closeMinting(contractId)])
+      setClosed(true)
+      toast('ok', 'Minting is closed for good')
+      bump()
+    } catch (err) {
+      toast('err', err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="page collection">
       <section className="coll-head reveal">
@@ -41,11 +63,11 @@ export function CollectionPage({ id }: { id: string }) {
             </div>
             <div>
               <dt>Royalty</dt>
-              <dd>{(c.royaltyBps / 100).toFixed(c.royaltyBps % 100 ? 1 : 0)}% on resales</dd>
+              <dd>{(c.royaltyBps / 100).toFixed(c.royaltyBps % 100 ? 1 : 0)}% asked on resales, not enforced</dd>
             </div>
             <div>
               <dt>Minting</dt>
-              <dd>{c.mintingOpen ? 'open' : 'closed'}</dd>
+              <dd>{mintingOpen ? 'open' : 'closed'}</dd>
             </div>
             <div>
               <dt>Cover</dt>
@@ -59,10 +81,13 @@ export function CollectionPage({ id }: { id: string }) {
               </dd>
             </div>
           </dl>
-          {mine && c.mintingOpen && (
-            <a className="btn is-primary" href={href({ page: 'mint', collectionId: c.id })}>
-              Mint pieces
-            </a>
+          {mine && mintingOpen && (
+            <div className="coll-actions">
+              <a className="btn is-primary" href={href({ page: 'mint', collectionId: c.id })}>
+                Mint pieces
+              </a>
+              <ConfirmButton label="Close minting" question="Nobody can mint into it again, you included." busy={busy} onConfirm={() => void close(c.contractId)} />
+            </div>
           )}
         </div>
       </section>
@@ -73,8 +98,18 @@ export function CollectionPage({ id }: { id: string }) {
           <span className="rule" />
           <span className="section-note">who holds them stays private</span>
         </header>
+        {c.irregular.length > 0 && (
+          <p className="warning">
+            Careful: the ledger holds pieces under this collection's name that did not come from its mint, or that share a number with another piece. They are not shown here: No. {c.irregular.slice(0, 12).join(', ')}
+            {c.irregular.length > 12 ? ', …' : ''}
+          </p>
+        )}
         {pieces.loading && !pieces.data && <Spinner label="reading the pieces" />}
-        {pieces.data && !pieces.data.length && <Empty title="Nothing minted yet">{mine ? 'Mint the first pieces of your collection.' : 'The creator has not minted yet.'}</Empty>}
+        {pieces.data && !pieces.data.length && !c.irregular.length && (
+          <Empty title={c.minted > 0 ? 'No pieces left' : 'Nothing minted yet'}>
+            {c.minted > 0 ? 'Every piece minted here has been burned.' : mine ? 'Mint the first pieces of your collection.' : 'The creator has not minted yet.'}
+          </Empty>
+        )}
         {pieces.data && pieces.data.length > 0 && (
           <div className="plate-grid">
             {pieces.data.map((p, i) => (

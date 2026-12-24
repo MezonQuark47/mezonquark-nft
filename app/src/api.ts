@@ -54,7 +54,10 @@ export interface Collection {
   creator: string
   maxSupply: number | null
   minted: number
+  /** Pieces that exist and that the collection's mint explains. */
   supply: number
+  /** Numbers of pieces that carry the collection's name without its mint. */
+  irregular: string[]
   mintingOpen: boolean
   contractId: string
 }
@@ -76,6 +79,12 @@ export interface StoredMedia {
   contentType: string
 }
 
+export interface UploadSession {
+  party: string
+  token: string
+  expiresAt: string
+}
+
 export interface Directory {
   contractId: string
   creationOpen: boolean
@@ -94,12 +103,16 @@ export const api = {
   collections: () => all<Collection>('/nft/v1/collections'),
   collection: (id: string) => call<Collection>(`/nft/v1/collections/${encodeURIComponent(id)}`),
   pieces: (id: string) => all<Piece>(`/nft/v1/collections/${encodeURIComponent(id)}/tokens`),
-  directory: () => call<Directory>('/nft/v1/directory'),
+  /** A directory to open a collection with, or a given one: 404 once that is used up. */
+  directory: (contractId?: string) => call<Directory>(`/nft/v1/directory${contractId ? `?contractId=${encodeURIComponent(contractId)}` : ''}`),
   transferFactory: (choiceArguments: ReturnType<typeof transferArguments>) =>
     postJson<Factory>('/registry/transfer-instruction/v1/transfer-factory', { choiceArguments }),
   offerContext: (offerId: string, action: OfferAction) =>
     postJson<ChoiceContext>(`/registry/transfer-instruction/v1/${encodeURIComponent(offerId)}/choice-contexts/${action}`, { meta: {} }),
-  upload: (file: Blob) => call<StoredMedia>('/media/v1/files', { method: 'POST', body: file }),
+  /** A text for the party's wallet to sign; signed, it opens an upload session. */
+  challenge: (party: string) => postJson<{ message: string; expiresAt: string }>('/media/v1/session/challenge', { party }),
+  openSession: (signed: { message: string; signature: string; publicKey: string }) => postJson<UploadSession>('/media/v1/session', signed),
+  upload: (file: Blob, token: string) => call<StoredMedia>('/media/v1/files', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: file }),
 }
 
 /** Where to fetch a media link from. */

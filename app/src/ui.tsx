@@ -211,6 +211,29 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): { data?: T;
   return state
 }
 
+/** For a step nobody can undo: the first click asks, the second one does it. */
+export function ConfirmButton({ label, question, busy, onConfirm }: { label: string; question: string; busy: boolean; onConfirm: () => void }) {
+  const [asking, setAsking] = useState(false)
+  if (!asking) {
+    return (
+      <button type="button" className="btn is-ghost" onClick={() => setAsking(true)}>
+        {label}
+      </button>
+    )
+  }
+  return (
+    <span className="confirm">
+      <span>{question}</span>
+      <button type="button" className="btn is-danger" disabled={busy} onClick={onConfirm}>
+        {busy ? 'Signing…' : label}
+      </button>
+      <button type="button" className="btn is-ghost" disabled={busy} onClick={() => setAsking(false)}>
+        Cancel
+      </button>
+    </span>
+  )
+}
+
 export function CopyText({ text, label }: { text: string; label: ReactNode }) {
   const [done, setDone] = useState(false)
   return (

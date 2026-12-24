@@ -1,6 +1,32 @@
+import { useState } from 'react'
 import { shortParty } from '../format.ts'
 import { NETWORK, NETWORK_LABEL } from '../networks.ts'
-import { useWallet } from '../wallet.tsx'
+import { signIn } from '../session.ts'
+import { useToast } from '../ui.tsx'
+import { useWallet, type Wallet } from '../wallet.tsx'
+
+/** Stands where a button that uploads would be, until the wallet has signed in. */
+export function SignInButton({ wallet }: { wallet: Wallet }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  async function run() {
+    setBusy(true)
+    try {
+      await signIn(wallet)
+    } catch (err) {
+      toast('err', err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button type="button" className="btn is-primary" disabled={busy} onClick={() => void run()}>
+      {busy ? `Waiting for ${wallet.name}…` : 'Sign in to upload'}
+    </button>
+  )
+}
+
+export const SIGN_IN_WHY = 'First you sign a short text, so the registry knows whose pictures it stores. It is free and moves nothing.'
 
 /** Shown where a page needs the user's wallet. */
 export function ConnectPrompt({ why }: { why: string }) {

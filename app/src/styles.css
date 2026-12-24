@@ -459,6 +459,21 @@ h2 em {
   font-size: 12.5px;
 }
 
+.warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(233, 182, 100, 0.4);
+  border-radius: 9px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.section-head + .warning {
+  margin-bottom: 24px;
+}
+
 .link {
   color: var(--accent);
   border-bottom: 1px solid var(--accent-line);
@@ -517,6 +532,29 @@ h2 em {
 .btn.is-ghost:hover:not(:disabled) {
   border-color: var(--line-3);
   background: rgba(214, 234, 225, 0.04);
+}
+
+.btn.is-danger {
+  background: var(--rose-soft);
+  border-color: rgba(240, 127, 127, 0.4);
+  color: var(--rose);
+}
+
+.btn.is-danger:hover:not(:disabled) {
+  border-color: var(--rose);
+}
+
+.confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.confirm > span {
+  margin-right: 6px;
 }
 
 .btn.is-small {
@@ -1058,6 +1096,14 @@ a.coll-card:hover {
 
 /* ------------------------------------------------------------ collection */
 
+.coll-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 26px;
+}
+
 .coll-head {
   display: grid;
   grid-template-columns: minmax(320px, 440px) 1fr;
@@ -1078,10 +1124,6 @@ a.coll-card:hover {
 .coll-head-text h1 {
   font-size: 72px;
   line-height: 0.98;
-}
-
-.coll-head-text .btn {
-  margin-top: 26px;
 }
 
 .facts {
@@ -1836,6 +1878,15 @@ input.narrow {
 .offer-actions {
   display: flex;
   gap: 8px;
+}
+
+.offer-note {
+  margin: 0;
+}
+
+.burn {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
 }
 
 /* ------------------------------------------------------------ network check */

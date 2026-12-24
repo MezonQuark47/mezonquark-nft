@@ -24,7 +24,7 @@ function CollectionCard({ c, featured, delay }: { c: Collection; featured: boole
             </dd>
           </div>
           <div>
-            <dt>royalty</dt>
+            <dt>royalty asked</dt>
             <dd>{(c.royaltyBps / 100).toFixed(c.royaltyBps % 100 ? 1 : 0)}%</dd>
           </div>
           <div>
@@ -110,7 +110,7 @@ export function Explore() {
         </header>
         {loading && !data && <Spinner label="reading the registry" />}
         {error && <p className="error-line">{error}</p>}
-        {data && !data.length && <Empty title="No collections yet">Open the first one; it takes a cover picture and one signature.</Empty>}
+        {data && !data.length && <Empty title="No collections yet">Open the first one; all it takes is a cover picture and your wallet.</Empty>}
         {data && data.length > 0 && (
           <div className="coll-grid">
             {[...data].reverse().map((c, i) => (

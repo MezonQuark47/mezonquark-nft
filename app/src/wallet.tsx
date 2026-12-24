@@ -7,7 +7,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { DamlCommand, DisclosedContract } from '../../registry/src/ledger.ts'
-import { API_URL, ApiError } from './api.ts'
+import { API_URL, ApiError, type UploadSession } from './api.ts'
 import { connectLoop, disconnectLoop, loopWallet, onLoop, startLoop, type Provider } from './loop.ts'
 import { NETWORK } from './networks.ts'
 
@@ -29,6 +29,8 @@ export interface Wallet {
   party: string
   activeContracts(filter: { templateId: string } | { interfaceId: string }): Promise<WalletContract[]>
   submit(commands: DamlCommand[], disclosedContracts?: DisclosedContract[]): Promise<SubmitResult>
+  /** Shows the media API whose wallet this is, with a signature that touches no ledger. */
+  signIn(): Promise<UploadSession>
 }
 
 async function dev<T>(path: string, body?: unknown): Promise<T> {
@@ -50,6 +52,7 @@ function devWallet(name: string, party: string): Wallet {
     party,
     activeContracts: (filter) => dev<WalletContract[]>(`/wallets/${name}/active-contracts`, filter),
     submit: (commands, disclosedContracts = []) => dev<SubmitResult>(`/wallets/${name}/submit`, { commands, disclosedContracts }),
+    signIn: () => dev<UploadSession>(`/wallets/${name}/session`, {}),
   }
 }
 

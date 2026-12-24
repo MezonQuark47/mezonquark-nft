@@ -2,8 +2,9 @@
 // contracts from their wallet.
 
 import { useEffect, useState } from 'react'
+import { mintProblem, type MintClaim } from '../../registry/src/provenance.ts'
 import { I, META_KEYS, T, type CollectionPayload, type OfferPayload } from '../../registry/src/templates.ts'
-import { api } from './api.ts'
+import { api, type Collection } from './api.ts'
 import { DEVNET, NETWORK } from './networks.ts'
 import { isTemplate, type Wallet } from './wallet.tsx'
 
@@ -22,6 +23,46 @@ export function useRegistryAdmin(): string | undefined {
   return admin
 }
 
+type Claim = MintClaim & { collectionId: string }
+
+function doubt(piece: Claim, collections: Map<string, Collection>): string | undefined {
+  const c = collections.get(piece.collectionId)
+  if (!c) return 'names a collection this registry does not have'
+  return mintProblem(piece, c) ?? (c.irregular.includes(piece.tokenId) ? 'shares its number with another piece, so one of the two is not real' : undefined)
+}
+
+/**
+ * The collections of these pieces, and what speaks against a piece having come
+ * from its collection's mint.
+ *
+ * A wallet can hold a new piece a moment before the API has read the ledger
+ * again. So a first doubt is not shown; the API is asked once more, later.
+ */
+export function useMintCheck(pieces: Claim[] | undefined): { collections?: Map<string, Collection>; doubtAbout: (piece: Claim) => string | undefined } {
+  const [read, setRead] = useState<{ collections: Map<string, Collection>; settled: boolean }>()
+  useEffect(() => {
+    if (!pieces?.length) return
+    let live = true
+    const load = () => api.collections().then((list) => new Map(list.map((c) => [c.id, c])))
+    const run = async () => {
+      const first = await load()
+      const settled = !pieces.some((p) => doubt(p, first))
+      if (live) setRead({ collections: first, settled })
+      if (settled) return
+      await new Promise((r) => setTimeout(r, 2500))
+      if (!live) return
+      const second = await load()
+      if (live) setRead({ collections: second, settled: true })
+    }
+    // Without the API nothing can be said about a piece, for or against it.
+    run().catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [pieces])
+  return { collections: read?.collections, doubtAbout: (piece) => (read?.settled ? doubt(piece, read.collections) : undefined) }
+}
+
 export interface MyPiece {
   contractId: string
   collectionId: string
@@ -32,8 +73,8 @@ export interface MyPiece {
   metadataUri?: string
   metadataSha256?: string
   creator?: string
+  /** Waits in an offer that can still be accepted. */
   locked: boolean
-  lockNote?: string
 }
 
 interface HoldingView {
@@ -62,8 +103,8 @@ export async function myPieces(wallet: Wallet, admin: string): Promise<MyPiece[]
         metadataUri: m[META_KEYS.metadataUri],
         metadataSha256: m[META_KEYS.metadataSha256],
         creator: m[META_KEYS.creator],
-        locked: !!v.lock,
-        lockNote: v.lock?.context ?? undefined,
+        // An expired lock holds nothing back; the piece can be sent as it is.
+        locked: !!v.lock && !(v.lock.expiresAt && Date.parse(v.lock.expiresAt) <= Date.now()),
       }
     })
     .sort((a, b) => a.collectionId.localeCompare(b.collectionId, undefined, { numeric: true }) || Number(a.tokenId) - Number(b.tokenId))

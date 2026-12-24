@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createCollection } from '../../../registry/src/commands.ts'
 import { T, type CollectionPayload } from '../../../registry/src/templates.ts'
-import { api } from '../api.ts'
+import { ApiError, api, type Directory } from '../api.ts'
 import { bytes, descriptionProblem, symbolProblem, textProblem } from '../format.ts'
 import { go, href } from '../router.ts'
+import { upload, useNeedsSignIn } from '../session.ts'
 import { StepTape, useSteps } from '../steps.tsx'
 import { HashBars, useToast } from '../ui.tsx'
 import { sha256Hex } from '../verify.ts'
 import { isTemplate, useWallet } from '../wallet.tsx'
-import { ConnectPrompt } from './Connect.tsx'
+import { ConnectPrompt, SIGN_IN_WHY, SignInButton } from './Connect.tsx'
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 const MAX_FILE = 15 * 1024 * 1024
@@ -20,8 +21,29 @@ interface Cover {
   sha256: string
 }
 
+/**
+ * Who got the number a directory had to give, after a submission with it
+ * failed: another creator who was faster, or this wallet itself if only the
+ * answer got lost. Undefined when nobody did.
+ */
+async function whoGotNumber(dir: Directory): Promise<string | undefined> {
+  const used = await api.directory(dir.contractId).then(
+    () => false,
+    (err: unknown) => err instanceof ApiError && err.status === 404,
+  )
+  if (!used) return undefined
+  // The API can be two seconds behind with its list of collections.
+  for (let tries = 0; tries < 4; tries++) {
+    const c = await api.collection(dir.nextCollectionId).catch(() => undefined)
+    if (c) return c.creator
+    await new Promise((r) => setTimeout(r, 800))
+  }
+  return undefined
+}
+
 export function Create() {
   const { wallet, bump } = useWallet()
+  const needsSignIn = useNeedsSignIn(wallet)
   const toast = useToast()
   const [name, setName] = useState('')
   const [symbol, setSymbol] = useState('')
@@ -49,7 +71,7 @@ export function Create() {
   }, [name, symbol, description, cover, open, maxSupply])
   const valid = Object.values(problems).every((p) => !p)
 
-  if (!wallet) return <div className="page"><ConnectPrompt why="A collection belongs to the wallet that opens it; it signs once." /></div>
+  if (!wallet) return <div className="page"><ConnectPrompt why="A collection belongs to the wallet that opens it." /></div>
 
   async function pick(file?: File) {
     setCoverError(undefined)
@@ -68,32 +90,32 @@ export function Create() {
     let i = 0
     try {
       set(0, 'run')
-      const stored = await api.upload(cover.file)
+      const stored = await upload(wallet, cover.file)
       if (stored.sha256 !== cover.sha256) throw new Error('the server stored different bytes than this file')
       set(0, 'done', stored.uri.slice(0, 22) + '…')
       i = 1
       set(1, 'run')
-      let dir = await api.directory()
+      const dir = await api.directory()
       if (!dir.creationOpen) throw new Error('the registry is not opening new collections right now')
       set(1, 'done', `next is ${dir.nextCollectionId}`)
       i = 2
       set(2, 'run', `as ${wallet.name}`)
       const info = { name, symbol, description, coverUri: stored.uri, coverSha256: stored.sha256, royaltyBps: Math.round(royalty * 100) }
-      const run = (d: typeof dir) => wallet.submit([createCollection(d.contractId, wallet.party, info, open ? null : maxSupply)], [d.disclosedContract])
-      let result
+      let id: string | undefined
       try {
-        result = await run(dir)
-      } catch {
-        // another creator may have taken the directory a moment ago: read it again once
-        dir = await api.directory()
-        result = await run(dir)
+        const result = await wallet.submit([createCollection(dir.contractId, wallet.party, info, open ? null : maxSupply)], [dir.disclosedContract])
+        id = (result.created.find((e) => isTemplate(e.templateId, T.Collection))?.payload as CollectionPayload | undefined)?.collectionId
+        if (!id) throw new Error('the ledger did not report the new collection')
+      } catch (err) {
+        const winner = await whoGotNumber(dir)
+        if (!winner) throw err
+        if (winner !== wallet.party) throw new Error('another creator opened a collection at the same moment, so yours was not opened; press the button again')
+        id = dir.nextCollectionId
       }
-      const created = result.created.find((e) => isTemplate(e.templateId, T.Collection))?.payload as CollectionPayload | undefined
-      if (!created) throw new Error('the ledger did not report the new collection')
-      set(2, 'done', created.collectionId)
-      toast('ok', `${name} is open as ${created.collectionId}`)
+      set(2, 'done', id)
+      toast('ok', `${name} is open as ${id}`)
       bump()
-      go({ page: 'collection', id: created.collectionId })
+      go({ page: 'collection', id })
     } catch (err) {
       set(i, 'fail', err instanceof Error ? err.message : String(err))
       toast('err', err instanceof Error ? err.message : String(err))
@@ -159,11 +181,12 @@ export function Create() {
 
           <div className="field-row">
             <label className="field">
-              <span className="field-label">Royalty on resales</span>
+              <span className="field-label">Royalty you ask for on resales</span>
               <span className="range">
                 <input type="range" min={0} max={10} step={0.5} value={royalty} onChange={(e) => setRoyalty(Number(e.target.value))} />
                 <output className="mono">{royalty.toFixed(1)}%</output>
               </span>
+              <span className="field-help">written on the ledger for marketplaces to read; nothing here collects it</span>
             </label>
             <div className="field">
               <span className="field-label">Supply</span>
@@ -179,10 +202,14 @@ export function Create() {
           </div>
 
           <div className="form-foot">
-            <button className="btn is-primary" type="submit" disabled={busy}>
-              {busy ? 'Opening…' : 'Open the collection'}
-            </button>
-            <span className="muted">One signature, by {wallet.name}. The network fee comes from your wallet.</span>
+            {needsSignIn ? (
+              <SignInButton wallet={wallet} />
+            ) : (
+              <button className="btn is-primary" type="submit" disabled={busy}>
+                {busy ? 'Opening…' : 'Open the collection'}
+              </button>
+            )}
+            <span className="muted">{needsSignIn ? SIGN_IN_WHY : `One signature, by ${wallet.name}. The network fee comes from your wallet.`}</span>
           </div>
           {steps.some((s) => s.state !== 'todo') && <StepTape steps={steps} />}
         </form>
@@ -214,7 +241,7 @@ export function Create() {
                   </dd>
                 </div>
                 <div>
-                  <dt>royalty</dt>
+                  <dt>royalty asked</dt>
                   <dd>{royalty.toFixed(1)}%</dd>
                 </div>
               </dl>

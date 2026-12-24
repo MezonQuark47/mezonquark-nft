@@ -3,6 +3,7 @@
 
 import { loop } from '@fivenorth/loop-sdk'
 import type { DamlCommand, DisclosedContract } from '../../registry/src/ledger.ts'
+import { api } from './api.ts'
 import type { SubmitResult, Wallet, WalletContract } from './wallet.tsx'
 
 /** The SDK's provider type; the package does not export it by name. */
@@ -81,6 +82,13 @@ export function loopWallet(provider: Provider): Wallet {
     submit: async (commands: DamlCommand[], disclosedContracts: DisclosedContract[] = []) => {
       const result = await provider.submitAndWaitForTransaction({ commands, disclosedContracts, actAs: [provider.party_id] })
       return { updateId: result?.update_id ?? result?.updateId, created: createdEvents(result) }
+    },
+    signIn: async () => {
+      const { message } = await api.challenge(provider.party_id)
+      const signed = await provider.signMessage(message)
+      const signature = typeof signed === 'string' ? signed : signed?.signature
+      if (typeof signature !== 'string') throw new Error('Loop closed without a signature')
+      return api.openSession({ message, signature, publicKey: provider.public_key })
     },
   }
 }

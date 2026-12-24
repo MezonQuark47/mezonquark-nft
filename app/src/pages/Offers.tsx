@@ -1,13 +1,23 @@
-import { useState } from 'react'
-import { answerOffer, type OfferAction } from '../../../registry/src/commands.ts'
-import { api } from '../api.ts'
-import { myOffers, useRegistryAdmin, type MyOffer } from '../data.ts'
+import { useMemo, useState } from 'react'
+import { answerOffer, type ChoiceContext, type OfferAction } from '../../../registry/src/commands.ts'
+import { ApiError, api } from '../api.ts'
+import { myOffers, useMintCheck, useRegistryAdmin, type MyOffer } from '../data.ts'
 import { plateNo, shortParty, timeLeft } from '../format.ts'
 import { Empty, Spinner, VerifiedMedia, useLoad, useToast } from '../ui.tsx'
 import { useWallet } from '../wallet.tsx'
 import { ConnectPrompt } from './Connect.tsx'
 
-function OfferCard({ offer, onDone }: { offer: MyOffer; onDone: () => void }) {
+// Senders see the NFTs locked in their own offers. Taking an open offer back
+// needs nothing from the API, so it also works while the API is away.
+const NO_CONTEXT: ChoiceContext = { choiceContextData: {}, disclosedContracts: [] }
+
+const DONE: Record<OfferAction, string> = {
+  accept: 'Accepted: the pieces are yours',
+  reject: 'Rejected: the pieces went back',
+  withdraw: 'Withdrawn: the pieces are back with you',
+}
+
+function OfferCard({ offer, doubts, onDone }: { offer: MyOffer; doubts: string[]; onDone: () => void }) {
   const { wallet } = useWallet()
   const toast = useToast()
   const [busy, setBusy] = useState<OfferAction>()
@@ -18,9 +28,12 @@ function OfferCard({ offer, onDone }: { offer: MyOffer; onDone: () => void }) {
     if (!wallet) return
     setBusy(action)
     try {
-      const ctx = await api.offerContext(offer.contractId, action)
+      const ctx = await api.offerContext(offer.contractId, action).catch((err: unknown) => {
+        if (action === 'withdraw' && err instanceof ApiError && err.status === 0) return NO_CONTEXT
+        throw err
+      })
       await wallet.submit([answerOffer(offer.contractId, action, ctx)], ctx.disclosedContracts)
-      toast('ok', action === 'accept' ? 'Accepted: the pieces are yours' : action === 'reject' ? 'Rejected: the pieces went back' : 'Withdrawn: the pieces are back with you')
+      toast('ok', expired ? 'The old offer is cleared' : DONE[action])
       onDone()
     } catch (err) {
       toast('err', err instanceof Error ? err.message : String(err))
@@ -46,19 +59,31 @@ function OfferCard({ offer, onDone }: { offer: MyOffer; onDone: () => void }) {
         <span className="mono">{offer.incoming ? `from ${shortParty(t.sender)}` : `to ${shortParty(t.receiver)}`}</span>
         <span className={`pill${expired ? ' is-dead' : ''}`}>{timeLeft(t.executeBefore)}</span>
       </div>
+      {doubts.map((d) => (
+        <p key={d} className="warning">
+          Careful: {d}.
+        </p>
+      ))}
+      {expired && (
+        <p className="muted small offer-note">
+          {offer.incoming ? 'It can no longer be accepted. Clearing it takes it off your list.' : 'Nobody can accept it any more, and the pieces are free: send them again from My pieces, or clear the offer.'}
+        </p>
+      )}
       <div className="offer-actions">
         {offer.incoming ? (
           <>
-            <button type="button" className="btn is-primary is-small" disabled={!!busy || expired} onClick={() => void act('accept')}>
-              {busy === 'accept' ? 'Accepting…' : 'Accept'}
-            </button>
+            {!expired && (
+              <button type="button" className="btn is-primary is-small" disabled={!!busy} onClick={() => void act('accept')}>
+                {busy === 'accept' ? 'Accepting…' : 'Accept'}
+              </button>
+            )}
             <button type="button" className="btn is-ghost is-small" disabled={!!busy} onClick={() => void act('reject')}>
-              {busy === 'reject' ? 'Rejecting…' : 'Reject'}
+              {expired ? (busy ? 'Clearing…' : 'Clear') : busy === 'reject' ? 'Rejecting…' : 'Reject'}
             </button>
           </>
         ) : (
           <button type="button" className="btn is-ghost is-small" disabled={!!busy} onClick={() => void act('withdraw')}>
-            {busy === 'withdraw' ? 'Withdrawing…' : 'Take back'}
+            {expired ? (busy ? 'Clearing…' : 'Clear') : busy === 'withdraw' ? 'Withdrawing…' : 'Take back'}
           </button>
         )}
       </div>
@@ -70,11 +95,19 @@ export function Offers() {
   const { wallet, version, bump } = useWallet()
   const admin = useRegistryAdmin()
   const offers = useLoad(() => (wallet && admin ? myOffers(wallet, admin) : Promise.resolve([] as MyOffer[])), [wallet?.party, admin, version])
+  const { doubtAbout } = useMintCheck(useMemo(() => offers.data?.flatMap((o) => o.payload.nfts), [offers.data]))
 
   if (!wallet) return <div className="page"><ConnectPrompt why="Offers are made to and from your wallet." /></div>
 
   const incoming = offers.data?.filter((o) => o.incoming) ?? []
   const outgoing = offers.data?.filter((o) => !o.incoming) ?? []
+  const card = (o: MyOffer) => {
+    const doubts = o.payload.nfts.flatMap((n) => {
+      const d = doubtAbout(n)
+      return d ? [`${plateNo(n.tokenId)} ${d}`] : []
+    })
+    return <OfferCard key={o.contractId} offer={o} doubts={doubts} onDone={bump} />
+  }
   return (
     <div className="page offers">
       <header className="page-head reveal">
@@ -82,7 +115,7 @@ export function Offers() {
         <h1>
           <em>Offers</em>
         </h1>
-        <p className="lede">Nothing lands in a wallet uninvited: every transfer is an offer. You see the pictures, checked against the ledger, before you accept.</p>
+        <p className="lede">Nothing lands in a wallet uninvited: every transfer is an offer. You see the pictures, checked against the ledger and against their collection's mint, before you accept.</p>
       </header>
       {offers.loading && !offers.data && <Spinner label="reading your offers" />}
       {offers.error && <p className="error-line">{offers.error}</p>}
@@ -94,7 +127,7 @@ export function Offers() {
               <span className="rule" />
               <span className="section-note">{incoming.length}</span>
             </header>
-            {incoming.length ? incoming.map((o) => <OfferCard key={o.contractId} offer={o} onDone={bump} />) : <Empty title="Nothing waiting" />}
+            {incoming.length ? incoming.map(card) : <Empty title="Nothing waiting" />}
           </section>
           <section>
             <header className="section-head">
@@ -102,7 +135,7 @@ export function Offers() {
               <span className="rule" />
               <span className="section-note">{outgoing.length}</span>
             </header>
-            {outgoing.length ? outgoing.map((o) => <OfferCard key={o.contractId} offer={o} onDone={bump} />) : <Empty title="No open offers" />}
+            {outgoing.length ? outgoing.map(card) : <Empty title="No open offers" />}
           </section>
         </div>
       )}

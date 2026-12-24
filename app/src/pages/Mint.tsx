@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { mint, type MintItemInput } from '../../../registry/src/commands.ts'
 import { T, type NftPayload } from '../../../registry/src/templates.ts'
-import { api, type StoredMedia } from '../api.ts'
+import type { StoredMedia } from '../api.ts'
 import { readMintSheet, type SheetRow } from '../csv.ts'
 import { myCollections, useRegistryAdmin, type MyCollection } from '../data.ts'
 import { bytes, textProblem } from '../format.ts'
 import { go, href } from '../router.ts'
+import { upload, useNeedsSignIn } from '../session.ts'
 import { Empty, Spinner, useLoad, useToast } from '../ui.tsx'
-import { isTemplate, useWallet } from '../wallet.tsx'
-import { ConnectPrompt } from './Connect.tsx'
+import { isTemplate, useWallet, type Wallet } from '../wallet.tsx'
+import { ConnectPrompt, SIGN_IN_WHY, SignInButton } from './Connect.tsx'
 
 const MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4']
 const MAX_FILE = 15 * 1024 * 1024
@@ -58,6 +59,7 @@ function CollectionPicker({ list, selected, onPick }: { list: MyCollection[]; se
 
 export function Mint({ collectionId }: { collectionId?: string }) {
   const { wallet, version, bump } = useWallet()
+  const needsSignIn = useNeedsSignIn(wallet)
   const admin = useRegistryAdmin()
   const toast = useToast()
   const mine = useLoad(() => (wallet && admin ? myCollections(wallet, admin) : Promise.resolve([] as MyCollection[])), [wallet?.party, admin, version])
@@ -117,9 +119,9 @@ export function Mint({ collectionId }: { collectionId?: string }) {
     }
   }
 
-  async function store(it: Item): Promise<Item> {
+  async function store(wallet: Wallet, it: Item): Promise<Item> {
     update(it.key, { state: 'storing', note: undefined })
-    const media = it.media ?? (await api.upload(it.file))
+    const media = it.media ?? (await upload(wallet, it.file))
     const isVideo = media.contentType.startsWith('video/')
     const doc = {
       name: it.name,
@@ -127,7 +129,7 @@ export function Mint({ collectionId }: { collectionId?: string }) {
       ...(isVideo ? { animation_url: media.uri } : { image: media.uri }),
       ...(it.attributes.length ? { attributes: it.attributes } : {}),
     }
-    const meta = await api.upload(new Blob([JSON.stringify(doc)], { type: 'application/json' }))
+    const meta = await upload(wallet, new Blob([JSON.stringify(doc)], { type: 'application/json' }))
     const done = { ...it, media, meta, state: 'stored' as const }
     update(it.key, { media, meta, state: 'stored' })
     return done
@@ -143,7 +145,7 @@ export function Mint({ collectionId }: { collectionId?: string }) {
       const stored: Item[] = []
       for (let i = 0; i < todo.length; i += UPLOADS_AT_ONCE) {
         const chunk = todo.slice(i, i + UPLOADS_AT_ONCE)
-        const results = await Promise.allSettled(chunk.map(store))
+        const results = await Promise.allSettled(chunk.map((it) => store(wallet, it)))
         results.forEach((r, j) => {
           if (r.status === 'fulfilled') stored.push(r.value)
           else update(chunk[j].key, { state: 'failed', note: r.reason instanceof Error ? r.reason.message : String(r.reason) })
@@ -298,10 +300,13 @@ export function Mint({ collectionId }: { collectionId?: string }) {
                   </span>
                 </div>
                 {pending.length > left && <span className="field-problem">Only {left} piece(s) left in this collection.</span>}
+                {needsSignIn && minted < items.length && <span className="muted small">{SIGN_IN_WHY}</span>}
                 {minted === items.length ? (
                   <button type="button" className="btn is-primary" onClick={() => go({ page: 'collection', id: target.payload.collectionId })}>
                     See the collection
                   </button>
+                ) : needsSignIn ? (
+                  <SignInButton wallet={wallet} />
                 ) : (
                   <button type="button" className="btn is-primary" disabled={busy || !!problems || pending.length > left} onClick={() => void run()}>
                     {busy ? 'Minting…' : `Mint ${pending.length} piece${pending.length === 1 ? '' : 's'} into ${target.payload.info.name}`}
