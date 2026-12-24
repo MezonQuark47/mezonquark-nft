@@ -9,12 +9,14 @@ module MezonQuarkNft.Nft
   , Nft (..)
   , Nft_Burn (..)
   , validNftData
+  , requireFree
   , nftInstrumentId
   , nftMetadata
   ) where
 
-import DA.Optional (isSome)
+import DA.Foldable (forA_)
 import DA.TextMap qualified as TextMap
+import DA.Time (isLedgerTimeGE)
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.HoldingV2 qualified as V2
@@ -51,12 +53,14 @@ validNftData d =
     && isOptionalSha256 d.metadataSha256
     && ((d.metadataUri == "") == (d.metadataSha256 == ""))
 
--- | Set while the NFT waits in a transfer offer. A locked NFT cannot be sent,
--- offered again or burned.
+-- | Set while the NFT waits in a transfer offer. Until the lock expires, the NFT
+-- cannot be sent, offered again or burned. An expired lock holds nothing back:
+-- the owner uses the NFT as if it were unlocked. That needs neither the receiver
+-- nor the old offer, so a receiver who never answers cannot keep an NFT stuck.
 data NftLock = NftLock
   with
     expiresAt : Time
-      -- ^ The offer's executeBefore. After it the receiver can no longer accept.
+      -- ^ The offer's executeBefore. From then on the receiver can no longer accept.
     context : Text
   deriving (Eq, Show)
 
@@ -75,7 +79,7 @@ template Nft
     choice Nft_Burn : ()
       controller owner
       do
-        assertMsg "A locked NFT cannot be burned" (not (isSome lock))
+        requireFree "This NFT" this
 
     interface instance V1.Holding for Nft where
       view = V1.HoldingView with
@@ -97,6 +101,12 @@ template Nft
         amount = 1.0
         lock = fmap (v2Lock admin) lock
         meta = nftMetadata nft
+
+-- | Refuse an NFT that is locked right now.
+requireFree : Text -> Nft -> Update ()
+requireFree what held = forA_ held.lock $ \l -> do
+  expired <- isLedgerTimeGE l.expiresAt
+  assertMsg (what <> " is locked in a transfer offer until " <> show l.expiresAt) expired
 
 nftInstrumentId : Party -> NftData -> V1.InstrumentId
 nftInstrumentId admin d = V1.InstrumentId with

@@ -12,7 +12,11 @@ module MezonQuarkNft.Meta
   , metadataUriKey
   , metadataSha256Key
   , creatorKey
+  , expireLockKey
   , maxItemsPerMint
+  , maxNftsPerOffer
+  , maxTransferInputs
+  , maxDirectoryParts
   , maxRoyaltyBps
   , maxSupplyLimit
   , isSha256Hex
@@ -43,9 +47,28 @@ metadataUriKey = metaPrefix <> "metadata-uri"
 metadataSha256Key = metaPrefix <> "metadata-sha256"
 creatorKey = metaPrefix <> "creator"
 
+-- | Choice context key for rejecting or withdrawing an offer whose NFTs have
+-- moved on since their lock expired. Same key and meaning as Canton Coin's.
+expireLockKey : Text
+expireLockKey = "expire-lock"
+
 -- | Upper bound on NFTs created by one mint call, to keep transactions small.
 maxItemsPerMint : Int
 maxItemsPerMint = 25
+
+-- | Most NFTs one offer holds, the same as one mint creates.
+maxNftsPerOffer : Int
+maxNftsPerOffer = 25
+
+-- | Most input holdings one transfer takes. More than an offer holds, because
+-- a wallet may pass everything the owner has of a collection. Canton Coin and
+-- Digital Asset's wallet library stop at the same number.
+maxTransferInputs : Int
+maxTransferInputs = 100
+
+-- | Most directories one split makes.
+maxDirectoryParts : Int
+maxDirectoryParts = 25
 
 -- | Creator royalty cap in basis points (10%).
 maxRoyaltyBps : Int

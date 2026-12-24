@@ -6,7 +6,9 @@
 -- nobody gets an NFT they did not ask for.
 --
 -- An NFT is never split or merged. A transfer of n moves the first n input
--- holdings, whole; any further inputs stay untouched and come back as change.
+-- holdings, whole. It archives every input, as the standard asks, so two
+-- transfers that share an input cannot both go through; the inputs it does not
+-- move come back to the sender as change.
 module MezonQuarkNft.Transfer
   ( NftRegistry (..)
   , NftTransferOffer (..)
@@ -14,10 +16,12 @@ module MezonQuarkNft.Transfer
 
 import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
 import DA.List (unique)
+import DA.TextMap qualified as TextMap
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 
+import MezonQuarkNft.Meta
 import MezonQuarkNft.Nft
 
 -- | The registry's transfer factory. One per admin; wallets get it, with its
@@ -46,33 +50,37 @@ template NftRegistry
         count <- wholeAmount transfer.amount
         assertDeadlineExceeded "Transfer.requestedAt" transfer.requestedAt
         assertWithinDeadline "Transfer.executeBefore" transfer.executeBefore
+        assertMsg ("One offer holds at most " <> show maxNftsPerOffer <> " NFTs")
+          (count <= maxNftsPerOffer || transfer.receiver == transfer.sender)
+        assertMsg ("One transfer takes at most " <> show maxTransferInputs <> " input holdings")
+          (length transfer.inputHoldingCids <= maxTransferInputs)
         assertMsg "The same input holding is listed twice" (unique transfer.inputHoldingCids)
         assertMsg ("This transfer needs " <> show count <> " input NFTs")
           (length transfer.inputHoldingCids >= count)
-        inputs <- forA transfer.inputHoldingCids $ fetchSendable admin transfer.sender transfer.instrumentId
+        inputs <- forA transfer.inputHoldingCids $ consumeInput admin transfer.sender transfer.instrumentId
         let (moving, staying) = splitAt count inputs
-            senderChangeCids = map (toInterfaceContractId @V1.Holding . fst) staying
+        senderChangeCids <- createHoldings staying
         if transfer.receiver == transfer.sender
-          then
-            -- Wallets use self-transfers to merge holdings. NFTs do not merge,
-            -- so nothing changes and the inputs are reported back as they are.
+          then do
+            -- Wallets use self-transfers to merge holdings, or to cancel a
+            -- transfer they have already signed by using up its inputs. NFTs do
+            -- not merge: the sender gets each one back, unlocked.
+            receiverHoldingCids <- createHoldings moving
             pure V1.TransferInstructionResult with
-              output = V1.TransferInstructionResult_Completed with
-                receiverHoldingCids = map (toInterfaceContractId @V1.Holding . fst) moving
+              output = V1.TransferInstructionResult_Completed with receiverHoldingCids
               senderChangeCids
               meta = emptyMetadata
           else do
-            lockedNftCids <- forA moving $ \(cid, nft) -> do
-              archive cid
-              create nft with
+            lockedNftCids <- forA moving $ \held ->
+              create held with
                 lock = Some NftLock with
                   expiresAt = transfer.executeBefore
                   context = "offered to " <> partyToText transfer.receiver
             offerCid <- create NftTransferOffer with
               admin
-              transfer
+              transfer = transfer with inputHoldingCids = map toInterfaceContractId lockedNftCids
               lockedNftCids
-              nfts = map (\(_, held) -> held.nft) moving
+              nfts = map (\held -> held.nft) moving
             pure V1.TransferInstructionResult with
               output = V1.TransferInstructionResult_Pending with
                 transferInstructionCid = toInterfaceContractId offerCid
@@ -80,18 +88,24 @@ template NftRegistry
               meta = emptyMetadata
 
 -- | A pending NFT transfer. The NFTs stay with the sender, locked, until the
--- receiver accepts or rejects, or the sender takes them back.
+-- receiver accepts or rejects, the sender takes them back, or the lock expires.
 template NftTransferOffer
   with
     admin : Party
     transfer : V1.Transfer
+      -- ^ What the sender asked for. The inputs are used up by now, so its input
+      -- holdings name the locked NFTs instead, as in Canton Coin's offers.
     lockedNftCids : [ContractId Nft]
     nfts : [NftData]
       -- ^ Copy of what is offered, so the receiver can see the pictures before accepting.
   where
     signatory admin, transfer.sender
     observer transfer.receiver
-    ensure not (null lockedNftCids) && length lockedNftCids == length nfts
+    ensure
+      not (null lockedNftCids)
+        && length lockedNftCids == length nfts
+        && transfer.amount == intToDecimal (length nfts)
+        && all (\n -> nftInstrumentId admin n == transfer.instrumentId) nfts
 
     interface instance V1.TransferInstruction for NftTransferOffer where
       view = V1.TransferInstructionView with
@@ -102,8 +116,11 @@ template NftTransferOffer
 
       transferInstruction_acceptImpl _self _arg = do
         assertWithinDeadline "Transfer.executeBefore" transfer.executeBefore
-        receiverCids <- forA lockedNftCids $ \cid -> do
+        receiverCids <- forA (zip lockedNftCids nfts) $ \(cid, shown) -> do
           locked <- fetch cid
+          -- The factory always copies the NFTs it locks. Only the admin could
+          -- write an offer by hand that shows one thing and hands over another.
+          assertMsg "This offer does not hold the NFTs it shows" (locked.nft == shown)
           archive cid
           create locked with
             owner = transfer.receiver
@@ -114,9 +131,9 @@ template NftTransferOffer
           senderChangeCids = []
           meta = emptyMetadata
 
-      transferInstruction_rejectImpl _self _arg = returnToSender lockedNftCids
+      transferInstruction_rejectImpl _self arg = closeOffer this arg.extraArgs.context
 
-      transferInstruction_withdrawImpl _self _arg = returnToSender lockedNftCids
+      transferInstruction_withdrawImpl _self arg = closeOffer this arg.extraArgs.context
 
       transferInstruction_updateImpl _self _arg =
         fail "NFT transfer offers have no registry-side steps to update"
@@ -136,27 +153,48 @@ wholeAmount amount = do
   assertMsg "An NFT transfer moves a whole number of NFTs, at least one" (amount >= 1.0 && intToDecimal count == amount)
   pure count
 
--- | Fetch an input holding and check the sender may send it now.
-fetchSendable : Party -> Party -> V1.InstrumentId -> ContractId V1.Holding -> Update (ContractId Nft, Nft)
-fetchSendable admin sender instrumentId holdingCid = do
+-- | Check that the sender may send this input now, and archive it. Gives the NFT
+-- back without its lock, which has expired if there was one.
+consumeInput : Party -> Party -> V1.InstrumentId -> ContractId V1.Holding -> Update Nft
+consumeInput admin sender instrumentId holdingCid = do
   found <- fetchFromInterface @Nft holdingCid
   case found of
     None -> fail "An input holding is not an NFT of this registry"
-    Some (cid, nft) -> do
-      assertMsg "An input NFT belongs to another registry" (nft.admin == admin)
-      assertMsg "An input NFT is not owned by the sender" (nft.owner == sender)
-      assertMsg "An input NFT is from a different collection" (nftInstrumentId admin nft.nft == instrumentId)
-      assertMsg "An input NFT is locked in another transfer" (nft.lock == None)
-      pure (cid, nft)
+    Some (cid, held) -> do
+      assertMsg "An input NFT belongs to another registry" (held.admin == admin)
+      assertMsg "An input NFT is not owned by the sender" (held.owner == sender)
+      assertMsg "An input NFT is from a different collection" (nftInstrumentId admin held.nft == instrumentId)
+      requireFree "An input NFT" held
+      archive cid
+      pure held with lock = None
 
--- | Unlock the offered NFTs for the sender.
-returnToSender : [ContractId Nft] -> Update V1.TransferInstructionResult
-returnToSender lockedNftCids = do
-  senderCids <- forA lockedNftCids $ \cid -> do
-    locked <- fetch cid
-    archive cid
-    create locked with lock = None
+createHoldings : [Nft] -> Update [ContractId V1.Holding]
+createHoldings nfts = forA nfts $ \n -> toInterfaceContractId @V1.Holding <$> create n
+
+-- | End an offer without a transfer and give its NFTs back to the sender,
+-- unlocked.
+--
+-- Once the lock has expired, the sender may have used some of them already, and
+-- then there is nothing left here to unlock. A choice cannot look that up, so
+-- the registry API says it in the choice context, the way Canton Coin's does.
+-- Without that word from the API the NFTs are taken to be still locked.
+closeOffer : NftTransferOffer -> ChoiceContext -> Update V1.TransferInstructionResult
+closeOffer offer context = do
+  unlock <- case TextMap.lookup expireLockKey context.values of
+    None -> pure True
+    Some (AV_Bool b) -> pure b
+    Some _ -> fail ("The context value " <> expireLockKey <> " must be a boolean")
+  returned <-
+    if unlock
+      then forA offer.lockedNftCids $ \cid -> do
+        locked <- fetch cid
+        archive cid
+        pure locked with lock = None
+      else do
+        assertDeadlineExceeded "Transfer.executeBefore" offer.transfer.executeBefore
+        pure []
+  senderChangeCids <- createHoldings returned
   pure V1.TransferInstructionResult with
     output = V1.TransferInstructionResult_Failed
-    senderChangeCids = map (toInterfaceContractId @V1.Holding) senderCids
+    senderChangeCids
     meta = emptyMetadata

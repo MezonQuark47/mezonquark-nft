@@ -14,11 +14,13 @@ module MezonQuarkNft.Collection
   , Directory_CreateCollection (..)
   , Directory_CreateCollectionResult (..)
   , Directory_SetCreationOpen (..)
+  , Directory_Split (..)
   , validCollectionInfo
   , collectionIdFor
   ) where
 
 import DA.Foldable (forA_)
+import DA.Optional (fromOptional)
 
 import MezonQuarkNft.Meta
 import MezonQuarkNft.Nft
@@ -34,7 +36,8 @@ data CollectionInfo = CollectionInfo
       -- ^ Collection picture (https, ipfs or ar).
     coverSha256 : Text
     royaltyBps : Int
-      -- ^ Creator share of secondary sales, in basis points.
+      -- ^ What the creator asks for on secondary sales, in basis points. It is
+      -- information only: no choice in this package collects it.
   deriving (Eq, Show)
 
 validCollectionInfo : CollectionInfo -> Bool
@@ -131,9 +134,12 @@ template NftDirectory
     admin : Party
     nextNumber : Int
     creationOpen : Bool
+    step : Optional Int
+      -- ^ Distance between the numbers this directory hands out: 1, unless the
+      -- directory was split.
   where
     signatory admin
-    ensure nextNumber >= 1
+    ensure nextNumber >= 1 && optional True (>= 1) step
 
     choice Directory_CreateCollection : Directory_CreateCollectionResult
       with
@@ -154,7 +160,7 @@ template NftDirectory
           maxSupply
           minted = 0
           mintingOpen = True
-        directoryCid <- create this with nextNumber = nextNumber + 1
+        directoryCid <- create this with nextNumber = nextNumber + fromOptional 1 step
         pure Directory_CreateCollectionResult with
           collectionCid
           directoryCid
@@ -165,6 +171,23 @@ template NftDirectory
       controller admin
       do
         create this with creationOpen = open
+
+    -- | Opening a collection replaces the directory, so creators who use the
+    -- same one at the same moment get in each other's way. A split gives them
+    -- several. Each part keeps every n-th of the numbers that are left, so no
+    -- two parts can ever hand out the same id.
+    choice Directory_Split : [ContractId NftDirectory]
+      with
+        parts : Int
+      controller admin
+      do
+        assertMsg ("Split a directory into 2 to " <> show maxDirectoryParts <> " parts")
+          (parts >= 2 && parts <= maxDirectoryParts)
+        let oldStep = fromOptional 1 step
+        forA [0 .. parts - 1] $ \i ->
+          create this with
+            nextNumber = nextNumber + i * oldStep
+            step = Some (oldStep * parts)
 
 data Directory_CreateCollectionResult = Directory_CreateCollectionResult
   with

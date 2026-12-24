@@ -1,13 +1,14 @@
 module Test.MezonQuarkNft where
 
 import Daml.Script
-import DA.Action (unless)
+import DA.Action (foldlA, unless)
 import DA.Assert ((===))
-import DA.List (sort)
+import DA.Foldable (forA_)
+import DA.List (dedup, sort)
 import DA.Optional (isNone, isSome)
 import DA.Text qualified as T
 import DA.TextMap qualified as TextMap
-import DA.Time (addRelTime, days, hours)
+import DA.Time (addRelTime, days, hours, microseconds)
 import DA.Date (Month (..), date)
 import DA.Time (time)
 
@@ -60,6 +61,14 @@ noExtra = ExtraArgs with
   context = emptyChoiceContext
   meta = emptyMetadata
 
+-- | What the registry API answers for an expired offer whose NFTs have moved on.
+movedOn : ExtraArgs
+movedOn = contextValue (AV_Bool False)
+
+contextValue : AnyValue -> ExtraArgs
+contextValue v = noExtra with
+  context = ChoiceContext with values = TextMap.fromList [(expireLockKey, v)]
+
 -- | Submit and expect a failure whose message contains the phrase, so a test
 -- cannot pass because something else went wrong.
 failsWith : Text -> SubmitOptions -> Commands a -> Script ()
@@ -69,8 +78,9 @@ failsWith phrase opts cmds = do
   unless (phrase `T.isInfixOf` msg) $
     abort ("Expected a failure mentioning " <> show phrase <> " but got: " <> msg)
 
-notAuthorized : Text
+notAuthorized, contractGone : Text
 notAuthorized = "Authorization failure"
+contractGone = "Could not find contract"
 
 setup : Script World
 setup = do
@@ -84,6 +94,7 @@ setup = do
     admin
     nextNumber = 1
     creationOpen = True
+    step = None
   pure World with admin; alice; bob; carol; registryCid
 
 directoryDisclosure : World -> Script (ContractId NftDirectory, Disclosure)
@@ -132,19 +143,22 @@ spec w sender receiver collectionId amount inputs = do
     executeBefore = addRelTime now (days 1)
     expectedAdmin = w.admin
 
+standardTransfer : World -> TransferSpec -> V1.Transfer
+standardTransfer w s = V1.Transfer with
+  sender = s.sender
+  receiver = s.receiver
+  amount = s.amount
+  instrumentId = V1.InstrumentId with admin = w.admin; id = s.collectionId
+  requestedAt = s.requestedAt
+  executeBefore = s.executeBefore
+  inputHoldingCids = map (toInterfaceContractId @V1.Holding) s.inputs
+  meta = emptyMetadata
+
 transferCmd : World -> TransferSpec -> Commands V1.TransferInstructionResult
 transferCmd w s =
   exerciseCmd (toInterfaceContractId @V1.TransferFactory w.registryCid) V1.TransferFactory_Transfer with
     expectedAdmin = s.expectedAdmin
-    transfer = V1.Transfer with
-      sender = s.sender
-      receiver = s.receiver
-      amount = s.amount
-      instrumentId = V1.InstrumentId with admin = w.admin; id = s.collectionId
-      requestedAt = s.requestedAt
-      executeBefore = s.executeBefore
-      inputHoldingCids = map (toInterfaceContractId @V1.Holding) s.inputs
-      meta = emptyMetadata
+    transfer = standardTransfer w s
     extraArgs = noExtra
 
 registryDisclosure : World -> Script Disclosure
@@ -166,6 +180,11 @@ pendingOffer : V1.TransferInstructionResult -> Script (ContractId V1.TransferIns
 pendingOffer r = case r.output of
   V1.TransferInstructionResult_Pending with transferInstructionCid -> pure transferInstructionCid
   _ -> abort "expected a pending transfer offer"
+
+completed : V1.TransferInstructionResult -> Script [ContractId V1.Holding]
+completed r = case r.output of
+  V1.TransferInstructionResult_Completed with receiverHoldingCids -> pure receiverHoldingCids
+  _ -> abort "expected a completed transfer"
 
 -- The receiver is not a stakeholder of the locked NFTs, so the registry API
 -- hands them out as disclosures; this does the same.
@@ -326,6 +345,93 @@ test_collection_rules = do
   mustFail "New collections are paused" orbs None
   pure ()
 
+test_split_directory_never_repeats_an_id : Script ()
+test_split_directory_never_repeats_an_id = do
+  w <- setup
+  _ <- createCollection w w.alice orbs None
+  (dirCid, d) <- directoryDisclosure w
+  failsWith notAuthorized (actAs w.alice <> disclose d) $ exerciseCmd dirCid Directory_Split with parts = 2
+  failsWith "into 2 to 25 parts" (actAs w.admin) $ exerciseCmd dirCid Directory_Split with parts = 1
+  failsWith "into 2 to 25 parts" (actAs w.admin) $ exerciseCmd dirCid Directory_Split with parts = maxDirectoryParts + 1
+
+  -- Split in three, then one of the three in two again.
+  [a, b, c] <- submit w.admin $ exerciseCmd dirCid Directory_Split with parts = 3
+  [c1, c2] <- submit w.admin $ exerciseCmd c Directory_Split with parts = 2
+
+  let open creator cid = do
+        Some d <- queryDisclosure w.admin cid
+        r <- submit (actAs creator <> disclose d) $
+          exerciseCmd cid Directory_CreateCollection with creator; info = orbs; maxSupply = None
+        Some col <- queryContractId creator r.collectionCid
+        pure (r.directoryCid, col.collectionId)
+      openThree creator cid = do
+        (cid, x) <- open creator cid
+        (cid, y) <- open creator cid
+        (_, z) <- open creator cid
+        pure [x, y, z]
+
+  -- Using one part leaves the others as they are, so creators on different
+  -- parts do not get in each other's way.
+  fromA <- openThree w.alice a
+  Some _ <- queryContractId w.admin b
+  fromB <- openThree w.bob b
+  fromC1 <- openThree w.alice c1
+  fromC2 <- openThree w.carol c2
+  fromA === ["col-2", "col-5", "col-8"]
+  fromB === ["col-3", "col-6", "col-9"]
+  fromC1 === ["col-4", "col-10", "col-16"]
+  fromC2 === ["col-7", "col-13", "col-19"]
+  let ids = fromA <> fromB <> fromC1 <> fromC2
+  dedup ids === ids
+
+  -- Pausing a part keeps its place in the numbers.
+  dirs <- query @NftDirectory w.admin
+  forA_ dirs $ \(cid, before) -> do
+    paused <- submit w.admin $ exerciseCmd cid Directory_SetCreationOpen with open = False
+    Some after <- queryContractId w.admin paused
+    after === before with creationOpen = False
+  pure ()
+
+-- | The trust note in DESIGN.md as a test: the registry admin, and nobody else,
+-- can make a piece without the collection's mint. Even then an offer hands over
+-- exactly what it shows.
+test_only_the_admin_could_bypass_a_mint : Script ()
+test_only_the_admin_could_bypass_a_mint = do
+  w <- setup
+  c <- createCollection w w.alice orbs (Some 1)
+  (_, [n1]) <- mint w.alice c [item "1"]
+  Some real <- queryContractId w.alice n1
+  let forgedFor owner = real with owner; nft.tokenId = "2"
+  -- Not the creator, not a collector, and the admin cannot put one into
+  -- somebody else's wallet.
+  failsWith notAuthorized (actAs w.alice) $ createCmd (forgedFor w.alice)
+  failsWith notAuthorized (actAs w.bob) $ createCmd (forgedFor w.bob)
+  failsWith notAuthorized (actAs w.admin) $ createCmd (forgedFor w.bob)
+  -- The admin can make one for itself, past the supply of 1 and in Alice's name.
+  forgedCid <- submit w.admin $ createCmd (forgedFor w.admin)
+  Some forged <- queryContractId w.admin forgedCid
+  forged.nft.creator === w.alice
+
+  -- It could also write an offer by hand, past the factory.
+  s <- spec w w.admin w.bob "col-1" 1.0 [forgedCid]
+  lockedCid <- submit w.admin $ createCmd forged with
+    lock = Some NftLock with expiresAt = s.executeBefore; context = "offered to Bob"
+  let byHand = NftTransferOffer with
+        admin = w.admin
+        transfer = standardTransfer w s
+        lockedNftCids = [lockedCid]
+        nfts = [real.nft]
+  -- Bob is shown Alice's real piece and cannot be handed the other one.
+  offerCid <- submit w.admin $ createCmd byHand
+  Some d <- queryDisclosure w.admin lockedCid
+  failsWith "does not hold the NFTs it shows" (actAs w.bob <> disclose d) $
+    exerciseCmd (toInterfaceContractId @V1.TransferInstruction offerCid) V1.TransferInstruction_Accept with extraArgs = noExtra
+  -- Nor can the standard view, all that most wallets read, name another
+  -- collection or another number of pieces.
+  failsWith "precondition" (actAs w.admin) $ createCmd byHand with nfts = [forged.nft with collectionId = "col-2"]
+  failsWith "precondition" (actAs w.admin) $ createCmd byHand with transfer.amount = 2.0
+  pure ()
+
 -- Transfers
 ------------
 
@@ -349,13 +455,14 @@ test_offer_and_accept = do
   Some offer <- queryContractId w.bob (fromInterfaceContractId @NftTransferOffer instrCid)
   map (\n -> n.mediaUri) offer.nfts === ["ipfs://bafymedia1"]
   Some instrView <- queryInterfaceContractId w.bob instrCid
-  instrView.transfer.receiver === w.bob
+  let asked = standardTransfer w s
+  instrView.transfer === asked with inputHoldingCids = [toInterfaceContractId lockedCid]
   instrView.status === V1.TransferPendingReceiverAcceptance
 
   -- A locked NFT cannot be offered again or burned.
   s2 <- spec w w.alice w.carol "col-1" 1.0 [lockedCid]
-  sendNftsFailsWith "locked in another transfer" w s2
-  failsWith "A locked NFT cannot be burned" (actAs w.alice) $ exerciseCmd lockedCid Nft_Burn
+  sendNftsFailsWith "An input NFT is locked in a transfer offer until" w s2
+  failsWith "This NFT is locked in a transfer offer until" (actAs w.alice) $ exerciseCmd lockedCid Nft_Burn
 
   r <- accept w w.bob instrCid
   case r.output of
@@ -417,12 +524,17 @@ test_several_nfts_and_change = do
   c <- createCollection w w.alice orbs None
   (_, [n1, n2, n3]) <- mint w.alice c [item "1", item "2", item "3"]
 
-  -- Amount 2 moves the first two inputs; the third stays untouched.
+  -- Amount 2 moves the first two inputs; the third comes back as change.
   s <- spec w w.alice w.bob "col-1" 2.0 [n3, n1, n2]
   r <- sendNfts w s
-  r.senderChangeCids === [toInterfaceContractId @V1.Holding n2]
-  Some stillThere <- queryContractId w.alice n2
-  stillThere.lock === None
+  [change] <- mapA (queryContractId w.alice . fromInterfaceContractId @Nft) r.senderChangeCids
+  fmap (\n -> (n.nft.tokenId, n.owner, n.lock)) change === Some ("2", w.alice, None)
+
+  -- The change is a new contract, so a transfer signed earlier with the same
+  -- input can no longer go through.
+  s2 <- spec w w.alice w.carol "col-1" 1.0 [n2]
+  sendNftsFailsWith contractGone w s2
+
   instrCid <- pendingOffer r
   _ <- accept w w.bob instrCid
   ownedTokenIds w.bob "col-1" >>= (=== ["1", "3"])
@@ -480,21 +592,138 @@ test_accept_after_deadline_fails = do
     exerciseCmd instrCid V1.TransferInstruction_Accept with extraArgs = noExtra
   -- The sender can still take it back after the deadline.
   _ <- submit w.alice $ exerciseCmd instrCid V1.TransferInstruction_Withdraw with extraArgs = noExtra
-  ownedTokenIds w.alice "col-1" >>= (=== ["1"])
+  [(back, backNft)] <- queryFilter @Nft w.alice (\n -> n.owner == w.alice)
+  backNft.lock === None
+
+  -- And the receiver can still say no to an offer that ran out.
+  s <- spec w w.alice w.bob "col-1" 1.0 [back]
+  instrCid <- sendNfts w s >>= pendingOffer
+  setTime s.executeBefore
+  ds <- lockedDisclosures w instrCid
+  _ <- submit (actAs w.bob <> discloseMany ds) $ exerciseCmd instrCid V1.TransferInstruction_Reject with extraArgs = noExtra
+  [(_, backNft)] <- queryFilter @Nft w.alice (\n -> n.owner == w.alice)
+  backNft.lock === None
   pure ()
 
-test_self_transfer_changes_nothing : Script ()
-test_self_transfer_changes_nothing = do
+test_expired_lock_holds_nothing_back : Script ()
+test_expired_lock_holds_nothing_back = do
+  w <- setup
+  c <- createCollection w w.alice orbs None
+  (_, [n1, n2, n3]) <- mint w.alice c [item "1", item "2", item "3"]
+  s <- spec w w.alice w.bob "col-1" 3.0 [n1, n2, n3]
+  oldOffer <- sendNfts w s >>= pendingOffer
+  Some offer <- queryContractId w.alice (fromInterfaceContractId @NftTransferOffer oldOffer)
+  let [l1, l2, l3] = offer.lockedNftCids
+
+  -- The lock holds up to the last moment before the deadline.
+  setTime (addRelTime s.executeBefore (microseconds (-1)))
+  tooEarly <- spec w w.alice w.carol "col-1" 1.0 [l1]
+  sendNftsFailsWith "locked in a transfer offer until" w tooEarly
+  failsWith "locked in a transfer offer until" (actAs w.alice) $ exerciseCmd l2 Nft_Burn
+
+  -- From the deadline on, Alice uses the NFTs as they are. Bob does nothing and
+  -- the old offer stays open.
+  setTime s.executeBefore
+  resend <- spec w w.alice w.carol "col-1" 1.0 [l1]
+  newOffer <- sendNfts w resend >>= pendingOffer
+  submit w.alice $ exerciseCmd l2 Nft_Burn
+  selfSend <- spec w w.alice w.alice "col-1" 1.0 [l3]
+  r <- sendNfts w selfSend
+  [Some freed] <- completed r >>= mapA (queryContractId w.alice . fromInterfaceContractId @Nft)
+  (freed.nft.tokenId, freed.owner, freed.lock) === ("3", w.alice, None)
+
+  -- The old offer cannot bring anything back to life.
+  failsWith "Transfer.executeBefore" (actAs w.bob) $
+    exerciseCmd oldOffer V1.TransferInstruction_Accept with extraArgs = movedOn
+  failsWith contractGone (actAs w.alice) $
+    exerciseCmd oldOffer V1.TransferInstruction_Withdraw with extraArgs = noExtra
+  r <- submit w.alice $ exerciseCmd oldOffer V1.TransferInstruction_Withdraw with extraArgs = movedOn
+  r === V1.TransferInstructionResult with
+    output = V1.TransferInstructionResult_Failed
+    senderChangeCids = []
+    meta = emptyMetadata
+
+  _ <- accept w w.carol newOffer
+  ownedTokenIds w.carol "col-1" >>= (=== ["1"])
+  ownedTokenIds w.alice "col-1" >>= (=== ["3"])
+  ownedTokenIds w.bob "col-1" >>= (=== [])
+  pure ()
+
+test_closing_without_unlocking_needs_an_expired_lock : Script ()
+test_closing_without_unlocking_needs_an_expired_lock = do
+  w <- setup
+  c <- createCollection w w.alice orbs None
+  (_, [n1]) <- mint w.alice c [item "1"]
+  s <- spec w w.alice w.bob "col-1" 1.0 [n1]
+  instrCid <- sendNfts w s >>= pendingOffer
+  let reject extraArgs = exerciseCmd instrCid V1.TransferInstruction_Reject with extraArgs
+      withdraw extraArgs = exerciseCmd instrCid V1.TransferInstruction_Withdraw with extraArgs
+
+  -- Nobody can drop an open offer and leave its NFT locked behind.
+  failsWith "strictly before deadline 'Transfer.executeBefore'" (actAs w.bob) (reject movedOn)
+  failsWith "strictly before deadline 'Transfer.executeBefore'" (actAs w.alice) (withdraw movedOn)
+  failsWith "must be a boolean" (actAs w.alice) (withdraw (contextValue (AV_Text "false")))
+
+  -- Once it ran out, Bob can clear it from his list. The NFT stays Alice's, and free.
+  setTime s.executeBefore
+  _ <- submit w.bob (reject movedOn)
+  offers <- query @NftTransferOffer w.bob
+  length offers === 0
+  [(cid, _)] <- queryFilter @Nft w.alice (\n -> n.owner == w.alice)
+  s <- spec w w.alice w.carol "col-1" 1.0 [cid]
+  instrCid <- sendNfts w s >>= pendingOffer
+
+  -- A plain "yes, unlock" is the same as saying nothing.
+  _ <- submit w.alice $ exerciseCmd instrCid V1.TransferInstruction_Withdraw with extraArgs = contextValue (AV_Bool True)
+  [(_, back)] <- queryFilter @Nft w.alice (\n -> n.owner == w.alice)
+  back.lock === None
+  pure ()
+
+test_transfer_limits : Script ()
+test_transfer_limits = do
+  w <- setup
+  c <- createCollection w w.alice orbs None
+  let mintMore (c, cids) k = do
+        (c, more) <- mint w.alice c (map (item . show) [1 .. k])
+        pure (c, cids <> more)
+  (_, cids) <- foldlA mintMore (c, []) [25, 25, 25, 25, 1]
+  length cids === maxTransferInputs + 1
+
+  s <- spec w w.alice w.bob "col-1" 26.0 (take 26 cids)
+  sendNftsFailsWith "One offer holds at most 25 NFTs" w s
+  sendNftsFailsWith "at most 100 input holdings" w (s with amount = 1.0; inputs = cids)
+
+  -- A transfer that reaches both limits works.
+  r <- sendNfts w (s with amount = 25.0; inputs = take 100 cids)
+  length r.senderChangeCids === 75
+  _ <- pendingOffer r >>= accept w w.bob
+  bobs <- ownedTokenIds w.bob "col-1"
+  alices <- ownedTokenIds w.alice "col-1"
+  (length bobs, length alices) === (25, 76)
+  bobs === sort (map show [1 .. 25])
+
+  -- A transfer to oneself is not an offer, so only the input limit holds.
+  mine <- queryFilter @Nft w.alice (\n -> n.owner == w.alice)
+  s <- spec w w.alice w.alice "col-1" 76.0 (map fst mine)
+  kept <- sendNfts w s >>= completed
+  length kept === 76
+  pure ()
+
+test_self_transfer_gives_every_nft_back : Script ()
+test_self_transfer_gives_every_nft_back = do
   w <- setup
   c <- createCollection w w.alice orbs None
   (_, [n1, n2]) <- mint w.alice c [item "1", item "2"]
+  Some before1 <- queryContractId w.alice n1
+  Some before2 <- queryContractId w.alice n2
   s <- spec w w.alice w.alice "col-1" 1.0 [n1, n2]
   r <- sendNfts w s
-  r.output === V1.TransferInstructionResult_Completed with
-    receiverHoldingCids = [toInterfaceContractId @V1.Holding n1]
-  r.senderChangeCids === [toInterfaceContractId @V1.Holding n2]
-  Some _ <- queryContractId w.alice n1
-  Some _ <- queryContractId w.alice n2
+  kept <- completed r
+  -- Every input is used up, and the same two NFTs come back.
+  after <- mapA (queryContractId w.alice . fromInterfaceContractId @Nft) (kept <> r.senderChangeCids)
+  after === [Some before1, Some before2]
+  used <- mapA (queryContractId w.alice) [n1, n2]
+  used === [None, None]
   pure ()
 
 -- Burning and privacy

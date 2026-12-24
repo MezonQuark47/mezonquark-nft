@@ -1,13 +1,13 @@
 sdk-version: 3.7.3
 name: mezonquark-nft-test
 source: daml
-version: 0.1.0
+version: 0.2.0
 dependencies:
   - daml-prim
   - daml-stdlib
   - daml-script
 data-dependencies:
-  - ../mezonquark-nft/.daml/dist/mezonquark-nft-0.1.0.dar
+  - ../mezonquark-nft/.daml/dist/mezonquark-nft-0.2.0.dar
   - ../dars/splice-api-token-metadata-v1-1.0.0.dar
   - ../dars/splice-api-token-holding-v1-1.0.0.dar
   - ../dars/splice-api-token-holding-v2-1.0.0.dar
