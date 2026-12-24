@@ -1,6 +1,7 @@
 # Build the Daml packages, run the Daml Script suite and the API's unit tests,
-# and type-check everything. Usage (from the repo root):  ./scripts/test.ps1
-# Needs `npm install` in registry/ and app/ once.
+# check that the DAR is the one daml/release.json names, and type-check
+# everything. Usage (from the repo root):  ./scripts/test.ps1
+# Needs `npm install` in registry/, scripts/ and app/ once.
 $ErrorActionPreference = 'Stop'
 
 # Under a Turkish system locale the JVM upper-cases "i" to a dotted capital I,
@@ -26,6 +27,7 @@ try {
 } finally {
     Pop-Location
 }
+Invoke-Tool 'release check' { node (Join-Path $PSScriptRoot 'check-release.ts') }
 
 # API unit tests (Node runs the TypeScript directly) and type checks of the
 # API, the scripts and the app.

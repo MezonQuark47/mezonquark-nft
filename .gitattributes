@@ -1,3 +1,5 @@
 # GitHub Linguist has no Daml grammar, so .daml files would be left out of
 # the language bar. Daml is a Haskell dialect: count and highlight it as one.
-*.daml linguist-language=Haskell
+# A DAR carries its sources, so they keep the same line endings on every
+# system: a checkout must not change what is built.
+*.daml text eol=lf linguist-language=Haskell

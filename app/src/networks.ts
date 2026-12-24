@@ -3,6 +3,8 @@
 // LocalNet: the API's dev wallets stand in for the Loop wallet.
 // DevNet: the Loop wallet (Loop SDK).
 
+import release from '../../daml/release.json'
+
 export type NetworkName = 'localnet' | 'devnet'
 
 export const NETWORK: NetworkName = import.meta.env.VITE_NETWORK === 'devnet' ? 'devnet' : 'localnet'
@@ -22,8 +24,8 @@ export interface Deployment {
 }
 
 export const DEVNET: Deployment = {
-  packageName: 'mezonquark-nft',
-  packageId: 'b2dc28f77fa00b342f3872c8f1556e373b6ac89569b495a714a3aa918f02cd12',
+  packageName: release.name,
+  packageId: release.packageId,
   synchronizerId: 'global-domain::1220be58c29e65de40bf273be1dc2b266d43a9a002ea5b18955aeef7aac881bb471a',
 }
 
