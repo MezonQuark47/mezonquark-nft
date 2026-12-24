@@ -11,6 +11,8 @@ import * as raw from 'multiformats/codecs/raw'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { mediaRoutes, serve } from '../src/http.ts'
 import { MEDIA_TYPES, MediaError, MediaStore, checkMetadata, ipfsCid, parseCid, sniffType } from '../src/media.ts'
+import { UploadSessions } from '../src/sessions.ts'
+import { ALICE, BOB } from './fake-ledger.ts'
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest of a tiny png')])
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('jpeg body')])
@@ -145,18 +147,21 @@ describe('media over HTTP', () => {
   let dir = ''
   let server: Server
   let base = ''
+  const sessions = new UploadSessions({ bytesPerDay: 4 * 1024 * 1024 })
   before(async () => {
     dir = await mkdtemp(join(tmpdir(), 'mezonquark-nft-http-'))
-    server = await serve(mediaRoutes(new MediaStore(dir, { maxFileBytes: 1024 * 1024 })), 0)
+    server = await serve(mediaRoutes(new MediaStore(dir, { maxFileBytes: 1024 * 1024 }), sessions), 0)
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
+  const upload = (body: Buffer, token?: string) =>
+    fetch(`${base}/media/v1/files`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: new Uint8Array(body) })
   after(async () => {
     server.close()
     await rm(dir, { recursive: true, force: true })
   })
 
   it('uploads and serves a file inertly', async () => {
-    const up = await fetch(`${base}/media/v1/files`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: PNG })
+    const up = await upload(PNG, sessions.grant(ALICE).token)
     assert.equal(up.status, 201)
     const stored = (await up.json()) as { cid: string; sha256: string }
     const r = await fetch(`${base}/ipfs/${stored.cid}`)
@@ -169,9 +174,35 @@ describe('media over HTTP', () => {
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), PNG)
   })
 
+  it('stores nothing without a session', async () => {
+    const files = (await readdir(dir)).length
+    for (const token of [undefined, 'x', 'f'.repeat(64)]) {
+      const r = await upload(GIF, token)
+      assert.equal(r.status, 401)
+      assert.match(((await r.json()) as { error: string }).error, /sign in/)
+    }
+    assert.equal((await readdir(dir)).length, files)
+    // Browsers ask first whether they may send the session along.
+    const preflight = await fetch(`${base}/media/v1/files`, { method: 'OPTIONS' })
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /authorization/)
+  })
+
+  it('stops a wallet at its daily amount and leaves the others alone', async () => {
+    const { token } = sessions.grant(BOB)
+    const mb = (fill: number) => Buffer.concat([PNG, Buffer.alloc(1024 * 1024 - PNG.length, fill)])
+    for (const fill of [1, 2, 3, 4]) assert.equal((await upload(mb(fill), token)).status, 201)
+    const r = await upload(mb(5), token)
+    assert.equal(r.status, 429)
+    assert.ok(Number(r.headers.get('retry-after')) > 3600)
+    // a new session of the same wallet does not start a new day
+    assert.equal((await upload(PNG, sessions.grant(BOB).token)).status, 429)
+    assert.equal((await upload(PNG, sessions.grant(ALICE).token)).status, 201)
+  })
+
   it('refuses scripts, oversize bodies and unknown CIDs', async () => {
-    assert.equal((await fetch(`${base}/media/v1/files`, { method: 'POST', body: SVG })).status, 415)
-    assert.equal((await fetch(`${base}/media/v1/files`, { method: 'POST', body: Buffer.alloc(2 * 1024 * 1024, 1) })).status, 413)
+    const { token } = sessions.grant(ALICE)
+    assert.equal((await upload(SVG, token)).status, 415)
+    assert.equal((await upload(Buffer.alloc(2 * 1024 * 1024, 1), token)).status, 413)
     assert.equal((await fetch(`${base}/ipfs/bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`)).status, 404)
     assert.equal((await fetch(`${base}/ipfs/..%2Fusage.json`)).status, 404)
   })

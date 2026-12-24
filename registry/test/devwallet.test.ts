@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'node:test'
 import { DevWallets, devWalletRoutes } from '../src/devwallet.ts'
 import { serve } from '../src/http.ts'
 import type { DamlCommand, DisclosedContract, JsonLedger } from '../src/ledger.ts'
+import { UploadSessions } from '../src/sessions.ts'
 
 // A ledger that records what the dev wallet asks of it.
 class RecordingLedger {
@@ -38,12 +39,13 @@ const APP = 'http://localhost:5173'
 
 describe('dev wallet', () => {
   const ledger = new RecordingLedger()
+  const sessions = new UploadSessions()
   let server: Server
   let base = ''
   before(async () => {
     const wallets = new DevWallets(ledger as unknown as JsonLedger)
     await wallets.ready()
-    server = await serve(devWalletRoutes(wallets, [APP]), 0)
+    server = await serve(devWalletRoutes(wallets, sessions, [APP]), 0)
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
   after(() => server.close())
@@ -89,6 +91,15 @@ describe('dev wallet', () => {
       { commands: Array(11).fill(command) },
     ]
     for (const b of bad) assert.equal((await call('/dev/v1/wallets/alice/submit', b)).status, 400, JSON.stringify(b))
+  })
+
+  it('opens upload sessions for its own parties, and only for the app', async () => {
+    const r = await call('/dev/v1/wallets/alice/session', {})
+    assert.equal(r.status, 201)
+    const { token } = (await r.json()) as { token: string }
+    assert.equal(sessions.partyOf(`Bearer ${token}`), 'nft-dev-alice::1220aa')
+    assert.equal((await call('/dev/v1/wallets/zed/session', {})).status, 404)
+    assert.equal((await call('/dev/v1/wallets/alice/session', {}, 'https://evil.example')).status, 403)
   })
 
   it('only answers pages of the app', async () => {

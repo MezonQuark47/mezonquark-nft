@@ -7,10 +7,13 @@
 //   GET  /dev/v1/wallets
 //   POST /dev/v1/wallets/{name}/active-contracts   { templateId } or { interfaceId }
 //   POST /dev/v1/wallets/{name}/submit             { commands, disclosedContracts }
+//   POST /dev/v1/wallets/{name}/session            an upload session; the party
+//                                                  has no key of its own to sign with
 
+import { HttpError } from './errors.ts'
 import { readJson, type Route } from './http.ts'
 import type { DamlCommand, DisclosedContract, JsonLedger } from './ledger.ts'
-import { HttpError } from './service.ts'
+import type { UploadSessions } from './sessions.ts'
 
 export const DEV_WALLET_USER = 'mezonquark-nft-dev'
 
@@ -49,7 +52,7 @@ export class DevWallets {
     return [...this.parties].map(([name, party]) => ({ name, party }))
   }
 
-  private party(name: string): string {
+  party(name: string): string {
     const p = this.parties.get(name)
     if (!p) throw new HttpError(404, 'no such dev wallet')
     return p
@@ -99,7 +102,7 @@ export class DevWallets {
   }
 }
 
-export function devWalletRoutes(wallets: DevWallets, origins: string[]): Route[] {
+export function devWalletRoutes(wallets: DevWallets, sessions: UploadSessions, origins: string[]): Route[] {
   return [
     { method: 'GET', pattern: /^\/dev\/v1\/wallets$/, origins, handle: () => wallets.list() },
     {
@@ -113,6 +116,13 @@ export function devWalletRoutes(wallets: DevWallets, origins: string[]): Route[]
       pattern: /^\/dev\/v1\/wallets\/([a-z]{1,16})\/submit$/,
       origins,
       handle: async (m, _url, req) => wallets.submit(m[1], await readJson(req)),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/dev\/v1\/wallets\/([a-z]{1,16})\/session$/,
+      status: 201,
+      origins,
+      handle: (m) => sessions.grant(wallets.party(m[1])),
     },
   ]
 }

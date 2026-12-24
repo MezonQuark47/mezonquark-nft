@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import type { Server } from 'node:http'
-import { registryRoutes, serve } from '../src/http.ts'
+import type { IncomingMessage, Server } from 'node:http'
+import { callerAddress, registryRoutes, serve } from '../src/http.ts'
 import { RegistryService } from '../src/service.ts'
 import { ADMIN, ALICE, BOB, FakeLedger, ID } from './fake-ledger.ts'
 
@@ -75,9 +75,29 @@ describe('HTTP API', () => {
     assert.match(r.headers.get('access-control-allow-methods') ?? '', /POST/)
   })
 
-  it('serves the own endpoints', async () => {
+  it('serves the directory, also by its contract id', async () => {
     const dir = await json(get('/nft/v1/directory'))
     assert.ok(dir.disclosedContract.createdEventBlob)
+    assert.equal((await get(`/nft/v1/directory?contractId=${dir.contractId}`)).status, 200)
+    assert.equal((await get('/nft/v1/directory?contractId=00gone')).status, 404)
+  })
+
+  it('slows down a caller who keeps asking for directories', async () => {
+    const answers = await Promise.all(Array.from({ length: 40 }, () => get('/nft/v1/directory')))
+    const refused = answers.filter((r) => r.status === 429)
+    assert.ok(refused.length >= 10, `${refused.length} refused`)
+    assert.ok(Number(refused[0].headers.get('retry-after')) > 0)
+    assert.equal((await get('/nft/v1/collections')).status, 200)
+  })
+
+  it('counts by the address the own proxy reports, not by what the caller claims', () => {
+    const req = (headers: Record<string, string>) => ({ headers, socket: { remoteAddress: '10.0.0.1' } }) as unknown as IncomingMessage
+    assert.equal(callerAddress(req({ 'x-forwarded-for': '6.6.6.6' })), '10.0.0.1')
+    assert.equal(callerAddress(req({ 'x-forwarded-for': '6.6.6.6, 203.0.113.9' }), 'X-Forwarded-For'), '203.0.113.9')
+    assert.equal(callerAddress(req({}), 'X-Forwarded-For'), '10.0.0.1')
+  })
+
+  it('serves the own endpoints', async () => {
     const cols = await json(get('/nft/v1/collections'))
     assert.equal(cols.items[0].id, 'col-1')
     const tokens = await json(get('/nft/v1/collections/col-1/tokens'))

@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { HttpError, RegistryService, pageSize } from '../src/service.ts'
+import { HttpError } from '../src/errors.ts'
+import { RegistryService, pageSize } from '../src/service.ts'
 import type { CollectionPayload } from '../src/templates.ts'
 import { ADMIN, ALICE, BOB, FakeLedger, ID, hash } from './fake-ledger.ts'
 
 const NOW = new Date('2026-12-03T12:00:00Z')
 
-function world() {
+function world(opts: { random?: () => number } = {}) {
   const ledger = new FakeLedger()
   ledger.setup()
-  const service = new RegistryService(ledger, ADMIN, { now: () => NOW, cacheMs: 0 })
+  const service = new RegistryService(ledger, ADMIN, { now: () => NOW, cacheMs: 0, ...opts })
   return { ledger, service }
 }
 
@@ -159,11 +160,66 @@ describe('transfer offer choice contexts', () => {
     ledger.archive(offer)
     await rejectsWith(service.transferChoiceContext(offer, 'accept'), 404)
   })
+})
 
-  it('asks for a retry when the offer and its NFTs disagree', async () => {
+describe('offers after their deadline', () => {
+  const PAST = new Date(NOW.getTime() - 1).toISOString()
+  const LATER = new Date(NOW.getTime() + 1).toISOString()
+  const offerOf = (ledger: FakeLedger, executeBefore: string, lockedNftCids: string[]) =>
+    ledger.add(ID.Offer, { admin: ADMIN, transfer: { executeBefore }, lockedNftCids, nfts: [] })
+
+  it('still hands out the NFTs while all of them wait in the offer', async () => {
     const { ledger, service } = world()
-    const offer = ledger.add(ID.Offer, { admin: ADMIN, transfer: {}, lockedNftCids: ['00gone'], nfts: [] })
-    await rejectsWith(service.transferChoiceContext(offer, 'accept'), 409)
+    ledger.collection('col-1')
+    const a = ledger.nft('col-1', '1', ALICE, { expiresAt: PAST, context: 'offered' })
+    const ctx = await service.transferChoiceContext(offerOf(ledger, PAST, [a]), 'withdraw')
+    assert.deepEqual(ctx.choiceContextData, { values: {} })
+    assert.deepEqual(ctx.disclosedContracts.map((d) => d.contractId), [a])
+  })
+
+  it('says there is nothing to unlock once one of them has moved on', async () => {
+    const { ledger, service } = world()
+    ledger.collection('col-1')
+    const a = ledger.nft('col-1', '1', ALICE, { expiresAt: PAST, context: 'offered' })
+    const offer = offerOf(ledger, PAST, [a, '00moved-on'])
+    for (const action of ['reject', 'withdraw'] as const) {
+      const ctx = await service.transferChoiceContext(offer, action)
+      assert.deepEqual(ctx, { choiceContextData: { values: { 'expire-lock': { tag: 'AV_Bool', value: false } } }, disclosedContracts: [] })
+    }
+    await rejectsWith(service.transferChoiceContext(offer, 'accept'), 409, /expired/)
+  })
+
+  it('never says so before the deadline', async () => {
+    const { ledger, service } = world()
+    const offer = offerOf(ledger, LATER, ['00gone'])
+    for (const action of ['accept', 'reject', 'withdraw'] as const) await rejectsWith(service.transferChoiceContext(offer, action), 409, /try again/)
+    // the deadline itself is already too late to accept
+    const ctx = await service.transferChoiceContext(offerOf(ledger, NOW.toISOString(), ['00gone']), 'reject')
+    assert.equal(ctx.disclosedContracts.length, 0)
+  })
+})
+
+describe('pieces no mint made', () => {
+  it('are reported and kept out of the listing', async () => {
+    const { ledger, service } = world()
+    ledger.collection('col-1')
+    for (const id of ['1', '2', '3', '4']) ledger.nft('col-1', id)
+    assert.deepEqual((await service.collection('col-1')).irregular, [])
+
+    ledger.write('col-1', '5') // past the last minted number
+    ledger.write('col-1', '02') // not how a mint writes 2
+    ledger.write('col-1', '3', { name: 'A second number 3' })
+    ledger.contracts = ledger.contracts.filter((c) => (c.payload as { nft?: { tokenId: string } }).nft?.tokenId !== '4') // number 4 is burned
+    ledger.write('col-1', '4', { creator: BOB })
+
+    const c = await service.collection('col-1')
+    assert.equal(c.minted, 4)
+    assert.equal(c.supply, 2)
+    assert.deepEqual(new Set(c.irregular), new Set(['5', '02', '3', '4']))
+    const page = await service.listTokens('col-1', 25)
+    assert.deepEqual(page.items.map((t) => t.tokenId), ['1', '2'])
+    // Wallets count holdings, so the instrument's supply counts all of them.
+    assert.equal((await service.instrument('col-1')).totalSupply, '7')
   })
 })
 
@@ -176,6 +232,27 @@ describe('own API', () => {
     assert.equal(d.nextCollectionId, 'col-4')
     assert.equal(d.creationOpen, true)
     assert.equal(d.disclosedContract.createdEventBlob, `blob-${dir.contractId}`)
+  })
+
+  it('shares creators out over a split directory', async () => {
+    let roll = 0
+    const { ledger, service } = world({ random: () => roll })
+    const [first] = ledger.contracts.filter((c) => c.templateId === ID.Directory)
+    ledger.archive(first.contractId)
+    const part = (nextNumber: string, creationOpen = true) => ledger.add(ID.Directory, { admin: ADMIN, nextNumber, creationOpen, step: '3' })
+    const parts = [part('4'), part('5'), part('6', false)]
+    assert.equal((await service.directory()).nextCollectionId, 'col-4')
+    roll = 0.99 // the last one that is open
+    assert.equal((await service.directory()).nextCollectionId, 'col-5')
+
+    // A creator can ask whether somebody else was faster.
+    assert.equal((await service.directory(parts[0])).contractId, parts[0])
+    ledger.archive(parts[0])
+    await rejectsWith(service.directory(parts[0]), 404, /has been used/)
+
+    // With every part paused it still answers, and says so.
+    ledger.archive(parts[1])
+    assert.equal((await service.directory()).creationOpen, false)
   })
 
   it('lists collections with their public terms', async () => {

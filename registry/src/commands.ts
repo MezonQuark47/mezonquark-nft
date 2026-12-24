@@ -50,6 +50,12 @@ export function mint(collectionCid: string, items: MintItemInput[]): DamlCommand
   return exercise(T.Collection, collectionCid, 'Collection_Mint', { items })
 }
 
+/** Ends minting into a collection for good. */
+export const closeMinting = (collectionCid: string): DamlCommand => exercise(T.Collection, collectionCid, 'Collection_CloseMinting', {})
+
+/** Destroys an NFT for good. */
+export const burn = (nftCid: string): DamlCommand => exercise(T.Nft, nftCid, 'Nft_Burn', {})
+
 export interface TransferInput {
   admin: string
   sender: string

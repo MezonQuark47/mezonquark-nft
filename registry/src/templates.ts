@@ -29,6 +29,12 @@ export const META_KEYS = {
   creator: `${META_PREFIX}creator`,
 } as const
 
+/** Choice context key, as MezonQuarkNft.Meta.expireLockKey: whether closing an offer has anything left to unlock. */
+export const EXPIRE_LOCK_KEY = 'expire-lock'
+
+/** A Canton party id: a hint, then the fingerprint of the key that owns the name. */
+export const PARTY_ID = /^[A-Za-z0-9_-][A-Za-z0-9_:.-]{0,184}::1220[0-9a-f]{64}$/
+
 export type Int = string | number
 
 export interface NftData {
@@ -73,6 +79,8 @@ export interface DirectoryPayload {
   admin: string
   nextNumber: Int
   creationOpen: boolean
+  /** Set once the directory was split; like every empty Optional, otherwise left out. */
+  step?: Int | null
 }
 
 export interface RegistryPayload {

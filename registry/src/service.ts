@@ -5,17 +5,22 @@
 // transfer offer. Wallets call these to move NFTs exactly as they move tokens.
 //
 // Own part (/nft/v1): the collection directory for creators, and public
-// collection and token listings for galleries.
+// collection and token listings for galleries. Listings hold every piece
+// against its collection's mint (see provenance.ts).
 //
 // Privacy: the admin sees every NFT, but no answer here names an owner or an
 // NFT's contract id. A wallet already holds its own NFTs and their metadata.
 
+import { HttpError } from './errors.ts'
 import { sameTemplate, type Contract, type DisclosedContract } from './ledger.ts'
+import { sortByMint } from './provenance.ts'
 import {
+  EXPIRE_LOCK_KEY,
   T,
   collectionNumber,
   type CollectionPayload,
   type DirectoryPayload,
+  type NftData,
   type NftPayload,
   type OfferPayload,
   type RegistryPayload,
@@ -25,14 +30,6 @@ import {
 export interface RegistryLedger {
   query<T>(party: string, templateIds: string[], withBlobs?: boolean): Promise<Contract<T>[]>
   activeContract<T>(party: string, contractId: string): Promise<Contract<T> | undefined>
-}
-
-export class HttpError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
 }
 
 export const REGISTRY_APIS = {
@@ -97,9 +94,19 @@ export interface CollectionView {
   creator: string
   maxSupply: number | null
   minted: number
+  /** Active pieces that the mint explains. */
   supply: number
+  /** Token ids of active pieces that it does not; normally empty. */
+  irregular: string[]
   mintingOpen: boolean
   contractId: string
+}
+
+/** A collection with its active pieces, read at one moment. */
+interface Book {
+  collection: Contract<CollectionPayload>
+  minted: NftData[]
+  irregular: NftData[]
 }
 
 export interface TokenView {
@@ -115,13 +122,15 @@ export class RegistryService {
   readonly admin: string
   private readonly ledger: RegistryLedger
   private readonly now: () => Date
+  private readonly random: () => number
   private readonly cacheMs: number
   private readonly cache = new Map<string, { at: number; value: Promise<unknown> }>()
 
-  constructor(ledger: RegistryLedger, admin: string, opts: { now?: () => Date; cacheMs?: number } = {}) {
+  constructor(ledger: RegistryLedger, admin: string, opts: { now?: () => Date; random?: () => number; cacheMs?: number } = {}) {
     this.ledger = ledger
     this.admin = admin
     this.now = opts.now ?? (() => new Date())
+    this.random = opts.random ?? Math.random
     this.cacheMs = opts.cacheMs ?? 2000
   }
 
@@ -136,29 +145,42 @@ export class RegistryService {
     return value
   }
 
-  private collections(): Promise<Contract<CollectionPayload>[]> {
-    return this.cached('collections', async () => {
-      const rows = await this.ledger.query<CollectionPayload>(this.admin, [T.Collection])
+  /**
+   * Every collection with its pieces, in id order. Collections and NFTs come
+   * from one query: read one after the other, a mint in between would make its
+   * new pieces look as if no mint had made them.
+   */
+  private books(): Promise<Book[]> {
+    return this.cached('books', async () => {
+      const rows = (await this.ledger.query<CollectionPayload | NftPayload>(this.admin, [T.Collection, T.Nft])).filter((c) => c.payload.admin === this.admin)
+      const pieces = new Map<string, NftData[]>()
+      for (const c of rows) {
+        if (!sameTemplate(c.templateId, T.Nft)) continue
+        const { nft } = c.payload as NftPayload
+        const list = pieces.get(nft.collectionId)
+        if (list) list.push(nft)
+        else pieces.set(nft.collectionId, [nft])
+      }
       return rows
-        .filter((c) => c.payload.admin === this.admin)
+        .filter((c): c is Contract<CollectionPayload> => sameTemplate(c.templateId, T.Collection))
         .sort((a, b) => collectionNumber(a.payload.collectionId) - collectionNumber(b.payload.collectionId))
+        .map((collection) => {
+          const { collectionId, creator, minted } = collection.payload
+          return { collection, ...sortByMint(pieces.get(collectionId) ?? [], { creator, minted: Number(minted) }) }
+        })
     })
   }
 
-  private nfts(): Promise<Contract<NftPayload>[]> {
-    return this.cached('nfts', async () => (await this.ledger.query<NftPayload>(this.admin, [T.Nft])).filter((n) => n.payload.admin === this.admin))
+  private async book(id: string): Promise<Book> {
+    const b = (await this.books()).find((b) => b.collection.payload.collectionId === id)
+    if (!b) throw new HttpError(404, `no instrument ${id} in this registry`)
+    return b
   }
 
-  private async supplies(): Promise<Map<string, number>> {
-    const counts = new Map<string, number>()
-    for (const n of await this.nfts()) counts.set(n.payload.nft.collectionId, (counts.get(n.payload.nft.collectionId) ?? 0) + 1)
-    return counts
-  }
-
-  private async findCollection(id: string): Promise<Contract<CollectionPayload>> {
-    const c = (await this.collections()).find((c) => c.payload.collectionId === id)
-    if (!c) throw new HttpError(404, `no instrument ${id} in this registry`)
-    return c
+  /** The same check without reading any NFTs, for calls that need no counts. */
+  private async requireCollection(id: string): Promise<void> {
+    const rows = await this.cached('collections', () => this.ledger.query<CollectionPayload>(this.admin, [T.Collection]))
+    if (!rows.some((c) => c.payload.admin === this.admin && c.payload.collectionId === id)) throw new HttpError(404, `no instrument ${id} in this registry`)
   }
 
   // ---------- token metadata API ----------
@@ -167,12 +189,14 @@ export class RegistryService {
     return { adminId: this.admin, supportedApis: { ...REGISTRY_APIS } }
   }
 
-  private instrumentOf(c: Contract<CollectionPayload>, supply: number) {
+  private instrumentOf({ collection, minted, irregular }: Book) {
+    const { collectionId, info } = collection.payload
     return {
-      id: c.payload.collectionId,
-      name: c.payload.info.name,
-      symbol: c.payload.info.symbol,
-      totalSupply: String(supply),
+      id: collectionId,
+      name: info.name,
+      symbol: info.symbol,
+      // What wallets hold between them, so everything that is on the ledger.
+      totalSupply: String(minted.length + irregular.length),
       totalSupplyAsOf: this.now().toISOString(),
       decimals: 0,
       supportedApis: { ...INSTRUMENT_APIS },
@@ -180,17 +204,15 @@ export class RegistryService {
   }
 
   async listInstruments(size: number, token?: string | null) {
-    const [collections, supplies] = await Promise.all([this.collections(), this.supplies()])
-    const page = paginate(collections, (c) => c.payload.collectionId, size, token)
+    const page = paginate(await this.books(), (b) => b.collection.payload.collectionId, size, token)
     return {
-      instruments: page.items.map((c) => this.instrumentOf(c, supplies.get(c.payload.collectionId) ?? 0)),
+      instruments: page.items.map((b) => this.instrumentOf(b)),
       ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}),
     }
   }
 
   async instrument(id: string) {
-    const [c, supplies] = await Promise.all([this.findCollection(id), this.supplies()])
-    return this.instrumentOf(c, supplies.get(id) ?? 0)
+    return this.instrumentOf(await this.book(id))
   }
 
   // ---------- transfer instruction API ----------
@@ -212,7 +234,7 @@ export class RegistryService {
     }
     const { admin, id } = transfer.instrumentId
     if (admin !== this.admin || typeof id !== 'string') throw new HttpError(404, 'this registry does not manage that instrument')
-    await this.findCollection(id)
+    await this.requireCollection(id)
     if (typeof transfer.sender !== 'string' || typeof transfer.receiver !== 'string') {
       throw new HttpError(400, 'choiceArguments.transfer needs a sender and a receiver')
     }
@@ -227,14 +249,22 @@ export class RegistryService {
   /**
    * The receiver of an offer cannot see the NFTs locked in it, yet accepting
    * or rejecting archives them, so the context discloses them.
+   *
+   * After the deadline the sender may use those NFTs again. Once one of them
+   * has moved on, the offer has nothing to give back; rejecting or withdrawing
+   * it then only clears it away, and the context says so.
    */
-  async transferChoiceContext(instructionId: string, _action: TransferAction): Promise<ChoiceContext> {
+  async transferChoiceContext(instructionId: string, action: TransferAction): Promise<ChoiceContext> {
     const offer = await this.ledger.activeContract<OfferPayload>(this.admin, instructionId)
     if (!offer || !sameTemplate(offer.templateId, T.Offer) || offer.payload.admin !== this.admin) {
       throw new HttpError(404, 'no open NFT transfer offer with this id')
     }
     const locked = await Promise.all(offer.payload.lockedNftCids.map((cid) => this.ledger.activeContract<NftPayload>(this.admin, cid)))
-    if (locked.some((c) => !c?.disclosed)) throw new HttpError(409, 'the offer changed while it was read; try again')
+    if (locked.some((c) => !c?.disclosed)) {
+      if (Date.parse(offer.payload.transfer.executeBefore) > this.now().getTime()) throw new HttpError(409, 'the offer changed while it was read; try again')
+      if (action === 'accept') throw new HttpError(409, 'this offer has expired')
+      return { choiceContextData: { values: { [EXPIRE_LOCK_KEY]: { tag: 'AV_Bool', value: false } } }, disclosedContracts: [] }
+    }
     return {
       choiceContextData: { values: {} },
       disclosedContracts: locked.map((c) => c!.disclosed!),
@@ -243,10 +273,27 @@ export class RegistryService {
 
   // ---------- own API: directory and listings ----------
 
-  async directory() {
-    const rows = await this.cached('directory', () => this.ledger.query<DirectoryPayload>(this.admin, [T.Directory], true))
-    const d = rows.find((r) => r.payload.admin === this.admin && r.disclosed)
-    if (!d?.disclosed) throw new HttpError(503, 'this registry is not set up yet')
+  /**
+   * A directory to open the next collection with. The admin can split the
+   * directory into several; each caller then gets one by chance, so creators
+   * rarely meet on the same one.
+   *
+   * With a contract id it answers that directory, or 404 once it is used up.
+   * That is asked right after a failed submission, so it reads the ledger anew.
+   */
+  async directory(contractId?: string | null) {
+    let d: Contract<DirectoryPayload> | undefined
+    if (contractId) {
+      d = await this.ledger.activeContract<DirectoryPayload>(this.admin, contractId)
+      if (!d?.disclosed || !sameTemplate(d.templateId, T.Directory) || d.payload.admin !== this.admin) throw new HttpError(404, 'this directory has been used; ask for the current one')
+    } else {
+      const rows = await this.cached('directory', () => this.ledger.query<DirectoryPayload>(this.admin, [T.Directory], true))
+      const ours = rows.filter((r) => r.payload.admin === this.admin && r.disclosed)
+      const open = ours.filter((r) => r.payload.creationOpen)
+      const pool = open.length ? open : ours
+      d = pool[Math.floor(this.random() * pool.length)]
+      if (!d?.disclosed) throw new HttpError(503, 'this registry is not set up yet')
+    }
     return {
       contractId: d.contractId,
       templateId: d.templateId,
@@ -256,8 +303,8 @@ export class RegistryService {
     }
   }
 
-  private collectionView(c: Contract<CollectionPayload>, supply: number): CollectionView {
-    const p = c.payload
+  private collectionView({ collection, minted, irregular }: Book): CollectionView {
+    const p = collection.payload
     return {
       id: p.collectionId,
       name: p.info.name,
@@ -269,30 +316,25 @@ export class RegistryService {
       creator: p.creator,
       maxSupply: p.maxSupply === null ? null : Number(p.maxSupply),
       minted: Number(p.minted),
-      supply,
+      supply: minted.length,
+      irregular: [...new Set(irregular.map((n) => n.tokenId))],
       mintingOpen: p.mintingOpen,
-      contractId: c.contractId,
+      contractId: collection.contractId,
     }
   }
 
   async listCollections(size: number, token?: string | null): Promise<Page<CollectionView>> {
-    const [collections, supplies] = await Promise.all([this.collections(), this.supplies()])
-    const page = paginate(collections, (c) => c.payload.collectionId, size, token)
-    return { ...page, items: page.items.map((c) => this.collectionView(c, supplies.get(c.payload.collectionId) ?? 0)) }
+    const page = paginate(await this.books(), (b) => b.collection.payload.collectionId, size, token)
+    return { ...page, items: page.items.map((b) => this.collectionView(b)) }
   }
 
   async collection(id: string): Promise<CollectionView> {
-    const [c, supplies] = await Promise.all([this.findCollection(id), this.supplies()])
-    return this.collectionView(c, supplies.get(id) ?? 0)
+    return this.collectionView(await this.book(id))
   }
 
-  /** The pieces of a collection that exist, without who holds them. */
+  /** The pieces a collection minted that still exist, without who holds them. */
   async listTokens(id: string, size: number, token?: string | null): Promise<Page<TokenView>> {
-    await this.findCollection(id)
-    const pieces = (await this.nfts())
-      .map((n) => n.payload.nft)
-      .filter((n) => n.collectionId === id)
-      .sort((a, b) => Number(a.tokenId) - Number(b.tokenId))
+    const pieces = [...(await this.book(id)).minted].sort((a, b) => Number(a.tokenId) - Number(b.tokenId))
     const page = paginate(pieces, (n) => n.tokenId, size, token)
     return {
       ...page,

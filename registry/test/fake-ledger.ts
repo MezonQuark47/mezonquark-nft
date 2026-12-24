@@ -71,7 +71,16 @@ export class FakeLedger implements RegistryLedger {
     })
   }
 
+  /** An NFT as its collection's mint makes it; the collection counts it. */
   nft(collectionId: string, tokenId: string, owner = ALICE, lock: NftPayload['lock'] = null) {
+    const c = this.contracts.find((c) => c.templateId === ID.Collection && (c.payload as CollectionPayload).collectionId === collectionId)
+    const p = c?.payload as CollectionPayload | undefined
+    if (p) p.minted = String(Math.max(Number(p.minted), Number(tokenId)))
+    return this.write(collectionId, tokenId, {}, owner, lock)
+  }
+
+  /** An NFT the admin writes without any mint. */
+  write(collectionId: string, tokenId: string, extra: Partial<NftData> = {}, owner = ADMIN, lock: NftPayload['lock'] = null) {
     const nft: NftData = {
       collectionId,
       tokenId,
@@ -81,6 +90,7 @@ export class FakeLedger implements RegistryLedger {
       metadataUri: '',
       metadataSha256: '',
       creator: ALICE,
+      ...extra,
     }
     return this.add<NftPayload>(ID.Nft, { admin: ADMIN, owner, nft, lock })
   }

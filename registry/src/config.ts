@@ -6,7 +6,11 @@
 //   REGISTRY_ADMIN   the admin party; on LocalNet read from localnet.json
 //   PORT             HTTP port (default 7700)
 //   HOST             interface to listen on (LocalNet default: 127.0.0.1)
+//   ADDRESS_HEADER   header in which your own proxy reports the caller's address,
+//                    such as x-forwarded-for; the request limits count by it.
+//                    Leave it unset when callers connect directly
 //   MEDIA_DIR        where uploaded files are kept (default: data/media)
+//   UPLOAD_MB_PER_DAY  how much one wallet may store in a day (default: 256)
 //   APP_ORIGINS      comma-separated origins of the web app, the only pages
 //                    allowed to use the LocalNet dev wallet
 //                    (default: http://localhost:5173,http://127.0.0.1:5173)
@@ -25,7 +29,9 @@ export interface Config {
   admin: string
   port: number
   host?: string
+  addressHeader?: string
   mediaDir: string
+  uploadBytesPerDay: number
   appOrigins: string[]
 }
 
@@ -76,6 +82,8 @@ export async function loadConfig(env: NodeJS.ProcessEnv = process.env): Promise<
   if (!ledgerUrl) throw new Error('set LEDGER_URL')
   const port = Number(env.PORT ?? 7700)
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('PORT must be a TCP port number')
+  const uploadMb = Number(env.UPLOAD_MB_PER_DAY ?? 256)
+  if (!Number.isFinite(uploadMb) || uploadMb <= 0) throw new Error('UPLOAD_MB_PER_DAY must be a positive number')
   const appOrigins = (env.APP_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
     .split(',')
     .map((o) => o.trim())
@@ -88,7 +96,9 @@ export async function loadConfig(env: NodeJS.ProcessEnv = process.env): Promise<
     admin,
     port,
     host: env.HOST ?? (local ? '127.0.0.1' : undefined),
+    addressHeader: env.ADDRESS_HEADER || undefined,
     mediaDir: env.MEDIA_DIR ?? fileURLToPath(new URL('../../data/media', import.meta.url)),
+    uploadBytesPerDay: uploadMb * 1024 * 1024,
     appOrigins,
   }
 }

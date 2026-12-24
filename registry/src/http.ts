@@ -6,24 +6,31 @@
 //   GET  /registry/metadata/v1/instruments/{instrumentId}
 //   POST /registry/transfer-instruction/v1/transfer-factory
 //   POST /registry/transfer-instruction/v1/{id}/choice-contexts/{accept|reject|withdraw}
-//   GET  /nft/v1/directory
+//   GET  /nft/v1/directory[?contractId]
 //   GET  /nft/v1/collections[?pageSize&pageToken]
 //   GET  /nft/v1/collections/{id}
 //   GET  /nft/v1/collections/{id}/tokens[?pageSize&pageToken]
 // Media:
-//   POST /media/v1/files            raw file body; answers its ipfs:// uri and sha256
-//   GET  /ipfs/{cid}                the stored file
+//   POST /media/v1/session/challenge  a text for the wallet to sign (sessions.ts)
+//   POST /media/v1/session            the signed text for an upload session
+//   POST /media/v1/files              raw file body, with the session as a bearer
+//                                     token; answers its ipfs:// uri and sha256
+//   GET  /ipfs/{cid}                  the stored file
 // Health:
 //   GET  /healthz
 //
 // Errors follow the standard's shape: { "error": "..." }.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { HttpError } from './errors.ts'
+import { Allowance } from './limits.ts'
 import { MediaError, type MediaStore } from './media.ts'
-import { HttpError, pageSize, type RegistryService, type TransferAction } from './service.ts'
+import { pageSize, type RegistryService, type TransferAction } from './service.ts'
+import type { UploadSessions } from './sessions.ts'
 
 const MAX_JSON_BODY = 64 * 1024
 const MAX_ID = 512
+const MINUTE = 60_000
 
 /** A response that is not JSON, such as a stored file. */
 export class RawResponse {
@@ -45,6 +52,19 @@ export interface Route {
   status?: number
   /** When set, browsers may only call this route from these origins. */
   origins?: string[]
+  /** When set, how often one address may call this route. */
+  limit?: Allowance
+}
+
+/**
+ * The caller's address. Behind a proxy the socket only shows the proxy, so
+ * `header` names the one it reports the caller in. A proxy adds to the end of
+ * a list; whatever stands before that comes from the caller and proves nothing.
+ */
+export function callerAddress(req: IncomingMessage, header?: string): string {
+  const reported = header ? req.headers[header.toLowerCase()] : undefined
+  const last = (Array.isArray(reported) ? reported.join(',') : reported)?.split(',').at(-1)?.trim()
+  return last || req.socket.remoteAddress || 'unknown'
 }
 
 export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -101,20 +121,39 @@ export function registryRoutes(service: RegistryService): Route[] {
         return service.transferChoiceContext(idParam(m[1]), m[2] as TransferAction)
       },
     },
-    { method: 'GET', pattern: /^\/nft\/v1\/directory$/, handle: () => service.directory() },
+    // Opening a collection needs a directory, so this is where a script that floods the registry with them meets a brake.
+    { method: 'GET', pattern: /^\/nft\/v1\/directory$/, limit: new Allowance(30, MINUTE), handle: (_m, url) => service.directory(url.searchParams.get('contractId')) },
     { method: 'GET', pattern: /^\/nft\/v1\/collections$/, handle: (_m, url) => service.listCollections(...page(url)) },
     { method: 'GET', pattern: /^\/nft\/v1\/collections\/([^/]+)$/, handle: (m) => service.collection(idParam(m[1])) },
     { method: 'GET', pattern: /^\/nft\/v1\/collections\/([^/]+)\/tokens$/, handle: (m, url) => service.listTokens(idParam(m[1]), ...page(url)) },
   ]
 }
 
-export function mediaRoutes(store: MediaStore): Route[] {
+export function mediaRoutes(store: MediaStore, sessions: UploadSessions): Route[] {
   return [
+    {
+      method: 'POST',
+      pattern: /^\/media\/v1\/session\/challenge$/,
+      limit: new Allowance(20, MINUTE),
+      handle: async (_m, _url, req) => sessions.challenge(((await readJson(req)) as { party?: unknown } | null)?.party),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/media\/v1\/session$/,
+      status: 201,
+      limit: new Allowance(20, MINUTE),
+      handle: async (_m, _url, req) => sessions.open(await readJson(req)),
+    },
     {
       method: 'POST',
       pattern: /^\/media\/v1\/files$/,
       status: 201,
-      handle: async (_m, _url, req) => store.put(await readBody(req, store.maxFileBytes)),
+      handle: async (_m, _url, req) => {
+        const party = sessions.partyOf(req.headers.authorization)
+        const bytes = await readBody(req, store.maxFileBytes)
+        sessions.charge(party, bytes.length)
+        return store.put(bytes)
+      },
     },
     {
       method: 'GET',
@@ -141,7 +180,7 @@ export function mediaRoutes(store: MediaStore): Route[] {
   ]
 }
 
-export function handler(routes: Route[], log: (...args: unknown[]) => void = () => {}) {
+export function handler(routes: Route[], log: (...args: unknown[]) => void = () => {}, addressHeader?: string) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const route = routes.find((r) => r.pattern.test(url.pathname))
@@ -151,12 +190,12 @@ export function handler(routes: Route[], log: (...args: unknown[]) => void = () 
       ? {
           'access-control-allow-origin': corsOrigin,
           'access-control-allow-methods': 'GET, POST, OPTIONS',
-          'access-control-allow-headers': 'content-type',
+          'access-control-allow-headers': 'authorization, content-type',
           ...(corsOrigin === '*' ? {} : { vary: 'origin' }),
         }
       : {}
-    const send = (status: number, payload?: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors })
+    const send = (status: number, payload?: unknown, more: Record<string, string> = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors, ...more })
       res.end(payload === undefined ? undefined : JSON.stringify(payload))
     }
     if (req.method === 'OPTIONS') return send(204)
@@ -165,6 +204,8 @@ export function handler(routes: Route[], log: (...args: unknown[]) => void = () 
       if (req.method !== route.method) throw new HttpError(405, `use ${route.method}`)
       // A browser page from elsewhere must not drive an origin-bound route.
       if (route.origins && origin && !route.origins.includes(origin)) throw new HttpError(403, 'this origin may not call this endpoint')
+      const wait = route.limit?.take(callerAddress(req, addressHeader))
+      if (wait) throw new HttpError(429, 'too many requests; try again in a moment', wait)
       const result = await route.handle(route.pattern.exec(url.pathname)!, url, req)
       if (result instanceof RawResponse) {
         res.writeHead(result.status, { ...result.headers, ...cors })
@@ -172,7 +213,8 @@ export function handler(routes: Route[], log: (...args: unknown[]) => void = () 
       }
       send(route.status ?? 200, result)
     } catch (err) {
-      if (err instanceof HttpError || err instanceof MediaError) return send(err.status, { error: err.message })
+      if (err instanceof HttpError) return send(err.status, { error: err.message }, err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {})
+      if (err instanceof MediaError) return send(err.status, { error: err.message })
       // Ledger and file system details stay in the log; callers only learn that it failed.
       log('error', req.method, url.pathname, err instanceof Error ? err.message : err)
       send(502, { error: 'the request could not be completed; try again' })
@@ -180,7 +222,7 @@ export function handler(routes: Route[], log: (...args: unknown[]) => void = () 
   }
 }
 
-export function serve(routes: Route[], port: number, log: (...args: unknown[]) => void = () => {}, host?: string): Promise<Server> {
-  const server = createServer(handler(routes, log))
+export function serve(routes: Route[], port: number, log: (...args: unknown[]) => void = () => {}, host?: string, addressHeader?: string): Promise<Server> {
+  const server = createServer(handler(routes, log, addressHeader))
   return new Promise((resolve) => server.listen(port, host, () => resolve(server)))
 }
