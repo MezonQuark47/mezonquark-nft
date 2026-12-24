@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A clean build with the official SDK, for anybody who wants to compare
+  # their own. The run's summary shows the package id and the DAR's SHA-256.
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # the Daml Script tests run on the JVM
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install dpm and the Daml SDK
+        env:
+          TERM: xterm # the installer prints in colour
+        run: |
+          curl -sSLf https://get.digitalasset.com/install/install.sh -o "$RUNNER_TEMP/install-dpm.sh"
+          sh "$RUNNER_TEMP/install-dpm.sh" "$(node -p "require('./daml/release.json').sdk")"
+          echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
+      - run: dpm build --all
+        working-directory: daml
+      - run: dpm test
+        working-directory: daml/mezonquark-nft-test
+      - name: Compare the DAR with daml/release.json
+        shell: bash
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          node scripts/check-release.ts | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mezonquark-nft-dar
+          path: daml/mezonquark-nft/.daml/dist/*.dar
+          include-hidden-files: true
+          if-no-files-found: error
+
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: '*/package-lock.json'
+      - run: npm ci --prefix registry
+      - run: npm ci --prefix scripts
+      - run: npm ci --prefix app
+      - run: npm test --prefix registry
+      # covers the scripts too
+      - run: npm run check --prefix registry
+      - run: npm run build --prefix app
